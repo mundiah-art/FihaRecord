@@ -1,10 +1,5 @@
 package com.fiha.record.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -21,179 +16,43 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
 
 enum class BubbleEdge {
     LEFT, RIGHT, TOP, BOTTOM
 }
 
+/**
+ * Komponen khusus HANYA untuk Bulatan Utama / Timer.
+ * Dipasang di WindowManager independen sehingga ukurannya tetap dan 100% mustahil bergeser/melompat!
+ */
 @Composable
-fun FullscreenFloatingOverlay(
-    bubbleX: Float,
-    bubbleY: Float,
-    currentEdge: BubbleEdge,
+fun MainBubbleWindowView(
     isRecording: Boolean,
     recordingDurationSeconds: Long,
-    onDrag: (Float, Float) -> Unit,
-    onStartRecording: () -> Unit,
+    onToggleExpand: () -> Unit,
     onStopRecording: () -> Unit,
-    onToggleAreaSelect: () -> Unit,
-    onClose: () -> Unit
+    onDrag: (Float, Float) -> Unit
 ) {
-    var isExpanded by remember { mutableStateOf(false) }
-
     fun formatDuration(seconds: Long): String {
         val m = seconds / 60
         val s = seconds % 60
         return String.format("%02d:%02d", m, s)
     }
 
-    val isHorizontal = currentEdge == BubbleEdge.TOP || currentEdge == BubbleEdge.BOTTOM
-
-    // Overlay tak terlihat di seluruh layar: TIDAK ADA WINDOW KECIL YANG BISA MELOMPAT!
-    Box(
-        modifier = Modifier.fillMaxSize()
-    ) {
-        // Kontainer Floating Bubble yang ditempatkan secara bebas di koordinat (bubbleX, bubbleY)
-        Box(
-            modifier = Modifier
-                .offset { IntOffset(bubbleX.roundToInt(), bubbleY.roundToInt()) }
-                .wrapContentSize()
-        ) {
-            when (currentEdge) {
-                BubbleEdge.LEFT -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        BubbleMainButton(
-                            isRecording = isRecording,
-                            recordingDurationSeconds = recordingDurationSeconds,
-                            formatDuration = ::formatDuration,
-                            onStop = onStopRecording,
-                            onToggleExpand = { isExpanded = !isExpanded },
-                            onDrag = onDrag
-                        )
-                        MenuActions(
-                            visible = isExpanded && !isRecording,
-                            isHorizontal = isHorizontal,
-                            onArea = {
-                                isExpanded = false
-                                onToggleAreaSelect()
-                            },
-                            onClose = {
-                                isExpanded = false
-                                onClose()
-                            }
-                        )
-                    }
-                }
-                BubbleEdge.TOP -> {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        BubbleMainButton(
-                            isRecording = isRecording,
-                            recordingDurationSeconds = recordingDurationSeconds,
-                            formatDuration = ::formatDuration,
-                            onStop = onStopRecording,
-                            onToggleExpand = { isExpanded = !isExpanded },
-                            onDrag = onDrag
-                        )
-                        MenuActions(
-                            visible = isExpanded && !isRecording,
-                            isHorizontal = isHorizontal,
-                            onArea = {
-                                isExpanded = false
-                                onToggleAreaSelect()
-                            },
-                            onClose = {
-                                isExpanded = false
-                                onClose()
-                            }
-                        )
-                    }
-                }
-                BubbleEdge.RIGHT -> {
-                    // Di tepi kanan: Menu di kiri, tombol utama tetap di kanan (posisi X tidak berubah!)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        MenuActions(
-                            visible = isExpanded && !isRecording,
-                            isHorizontal = isHorizontal,
-                            onArea = {
-                                isExpanded = false
-                                onToggleAreaSelect()
-                            },
-                            onClose = {
-                                isExpanded = false
-                                onClose()
-                            }
-                        )
-                        BubbleMainButton(
-                            isRecording = isRecording,
-                            recordingDurationSeconds = recordingDurationSeconds,
-                            formatDuration = ::formatDuration,
-                            onStop = onStopRecording,
-                            onToggleExpand = { isExpanded = !isExpanded },
-                            onDrag = onDrag
-                        )
-                    }
-                }
-                BubbleEdge.BOTTOM -> {
-                    // Di tepi bawah: Menu di atas, tombol utama tetap di bawah
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        MenuActions(
-                            visible = isExpanded && !isRecording,
-                            isHorizontal = isHorizontal,
-                            onArea = {
-                                isExpanded = false
-                                onToggleAreaSelect()
-                            },
-                            onClose = {
-                                isExpanded = false
-                                onClose()
-                            }
-                        )
-                        BubbleMainButton(
-                            isRecording = isRecording,
-                            recordingDurationSeconds = recordingDurationSeconds,
-                            formatDuration = ::formatDuration,
-                            onStop = onStopRecording,
-                            onToggleExpand = { isExpanded = !isExpanded },
-                            onDrag = onDrag
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BubbleMainButton(
-    isRecording: Boolean,
-    recordingDurationSeconds: Long,
-    formatDuration: (Long) -> String,
-    onStop: () -> Unit,
-    onToggleExpand: () -> Unit,
-    onDrag: (Float, Float) -> Unit
-) {
     if (isRecording) {
         Surface(
             modifier = Modifier
                 .height(30.dp)
                 .shadow(4.dp, RoundedCornerShape(15.dp))
-                .clickable { onStop() },
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        onDrag(dragAmount.x, dragAmount.y)
+                    }
+                }
+                .clickable { onStopRecording() },
             shape = RoundedCornerShape(15.dp),
             color = Color(0xE6B3261E),
             tonalElevation = 4.dp
@@ -242,69 +101,70 @@ private fun BubbleMainButton(
     }
 }
 
+/**
+ * Komponen khusus HANYA untuk Menu Expand.
+ * Dipasang di WindowManager terpisah yang muncul di samping bulatan utama.
+ */
 @Composable
-private fun MenuActions(
-    visible: Boolean,
-    isHorizontal: Boolean,
-    onArea: () -> Unit,
+fun ExpandedMenuWindowView(
+    currentEdge: BubbleEdge,
+    onToggleAreaSelect: () -> Unit,
     onClose: () -> Unit
 ) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn() + scaleIn(),
-        exit = fadeOut() + scaleOut()
-    ) {
-        if (isHorizontal) {
-            Row(
-                modifier = Modifier
-                    .background(Color(0xEE1E1E1E), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                SmallFloatingActionButton(
-                    onClick = onArea,
-                    containerColor = Color(0xFF6750A4),
-                    contentColor = Color.White,
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(Icons.Default.Crop, contentDescription = "Pilih Area", modifier = Modifier.size(16.dp))
-                }
+    val isHorizontal = currentEdge == BubbleEdge.TOP || currentEdge == BubbleEdge.BOTTOM
 
-                SmallFloatingActionButton(
-                    onClick = onClose,
-                    containerColor = Color(0xFFB3261E),
-                    contentColor = Color.White,
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "Tutup", modifier = Modifier.size(16.dp))
-                }
+    if (isHorizontal) {
+        // Posisi ATAS atau BAWAH -> Menu berjajar HORIZONTAL (ke samping)
+        Row(
+            modifier = Modifier
+                .background(Color(0xEE1E1E1E), RoundedCornerShape(18.dp))
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SmallFloatingActionButton(
+                onClick = onToggleAreaSelect,
+                containerColor = Color(0xFF6750A4),
+                contentColor = Color.White,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(Icons.Default.Crop, contentDescription = "Pilih Area", modifier = Modifier.size(16.dp))
             }
-        } else {
-            Column(
-                modifier = Modifier
-                    .background(Color(0xEE1E1E1E), RoundedCornerShape(16.dp))
-                    .padding(vertical = 6.dp, horizontal = 3.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                SmallFloatingActionButton(
-                    onClick = onArea,
-                    containerColor = Color(0xFF6750A4),
-                    contentColor = Color.White,
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(Icons.Default.Crop, contentDescription = "Pilih Area", modifier = Modifier.size(16.dp))
-                }
 
-                SmallFloatingActionButton(
-                    onClick = onClose,
-                    containerColor = Color(0xFFB3261E),
-                    contentColor = Color.White,
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "Tutup", modifier = Modifier.size(16.dp))
-                }
+            SmallFloatingActionButton(
+                onClick = onClose,
+                containerColor = Color(0xFFB3261E),
+                contentColor = Color.White,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(Icons.Default.Close, contentDescription = "Tutup", modifier = Modifier.size(16.dp))
+            }
+        }
+    } else {
+        // Posisi KIRI atau KANAN -> Menu berjajar VERTIKAL (atas-bawah)
+        Column(
+            modifier = Modifier
+                .background(Color(0xEE1E1E1E), RoundedCornerShape(18.dp))
+                .padding(vertical = 6.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SmallFloatingActionButton(
+                onClick = onToggleAreaSelect,
+                containerColor = Color(0xFF6750A4),
+                contentColor = Color.White,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(Icons.Default.Crop, contentDescription = "Pilih Area", modifier = Modifier.size(16.dp))
+            }
+
+            SmallFloatingActionButton(
+                onClick = onClose,
+                containerColor = Color(0xFFB3261E),
+                contentColor = Color.White,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(Icons.Default.Close, contentDescription = "Tutup", modifier = Modifier.size(16.dp))
             }
         }
     }

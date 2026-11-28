@@ -19,7 +19,6 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -33,11 +32,13 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.fiha.record.ui.AreaSelectionOverlayView
 import com.fiha.record.ui.BubbleEdge
 import com.fiha.record.ui.CapturePermissionActivity
-import com.fiha.record.ui.FullscreenFloatingOverlay
+import com.fiha.record.ui.ExpandedMenuWindowView
+import com.fiha.record.ui.MainBubbleWindowView
 import java.io.File
 import java.io.FileInputStream
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlin.math.roundToInt
 
 class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
 
@@ -60,7 +61,17 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     override val savedStateRegistry: SavedStateRegistry get() = savedStateRegistryController.savedStateRegistry
 
     private lateinit var windowManager: WindowManager
-    private var overlayComposeView: ComposeView? = null
+
+    // WINDOW 1: Khusus untuk Bulatan Utama (Ukuran tetap 36dp, TIDAK PERNAH BERUBAH saat expand!)
+    private var mainBubbleView: ComposeView? = null
+    private lateinit var mainBubbleParams: WindowManager.LayoutParams
+
+    // WINDOW 2: Khusus untuk Menu Expand (Muncul terpisah di samping Window 1)
+    private var menuPopupView: ComposeView? = null
+    private lateinit var menuPopupParams: WindowManager.LayoutParams
+    private var isMenuExpanded = false
+
+    // WINDOW 3: Khusus untuk Overlay Pemilihan Area
     private var areaComposeView: ComposeView? = null
 
     private var mediaProjection: MediaProjection? = null
@@ -71,9 +82,6 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     private var isRecording by mutableStateOf(false)
     private var recordingDurationSeconds by mutableLongStateOf(0L)
     private var currentEdge by mutableStateOf(BubbleEdge.LEFT)
-
-    private var bubbleX by mutableFloatStateOf(10f)
-    private var bubbleY by mutableFloatStateOf(600f)
 
     private var timerHandler: Handler? = null
     private var timerRunnable: Runnable? = null
@@ -96,7 +104,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                 } else {
                     startForeground(NOTIFICATION_ID, buildNotification("FihaRecord Siap"))
                 }
-                showFullscreenOverlay()
+                showMainBubbleWindow()
             }
             ACTION_START_RECORDING -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
@@ -135,11 +143,11 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         return START_STICKY
     }
 
-    private fun detectEdge(x: Float, y: Float, w: Int, h: Int): BubbleEdge {
+    private fun detectEdge(x: Int, y: Int, w: Int, h: Int): BubbleEdge {
         val distLeft = x
-        val distRight = (w - x).coerceAtLeast(0f)
+        val distRight = (w - x).coerceAtLeast(0)
         val distTop = y
-        val distBottom = (h - y).coerceAtLeast(0f)
+        val distBottom = (h - y).coerceAtLeast(0)
 
         val minDist = minOf(distLeft, distRight, distTop, distBottom)
         return when (minDist) {
@@ -150,63 +158,163 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         }
     }
 
-    private fun dpToPx(dp: Float): Float {
+    private fun dpToPx(dp: Float): Int {
         val density = resources.displayMetrics.density
-        return dp * density
+        return (dp * density).roundToInt()
     }
 
-    private fun showFullscreenOverlay() {
-        if (overlayComposeView != null) return
+    private fun showMainBubbleWindow() {
+        if (mainBubbleView != null) return
 
         val metrics = DisplayMetrics()
         windowManager.defaultDisplay.getRealMetrics(metrics)
 
-        bubbleX = 10f
-        bubbleY = metrics.heightPixels / 3f
-
-        // FLAG_NOT_TOUCH_MODAL + FLAG_NOT_FOCUSABLE: Sentuhan di luar tombol akan lolos ke aplikasi di bawahnya!
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+        mainBubbleParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
-        )
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 12
+            y = metrics.heightPixels / 3
+        }
 
-        overlayComposeView = ComposeView(this).apply {
+        currentEdge = detectEdge(mainBubbleParams.x, mainBubbleParams.y, metrics.widthPixels, metrics.heightPixels)
+
+        mainBubbleView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@FloatingOverlayService)
             setViewTreeViewModelStoreOwner(this@FloatingOverlayService)
             setViewTreeSavedStateRegistryOwner(this@FloatingOverlayService)
             setContent {
-                FullscreenFloatingOverlay(
-                    bubbleX = bubbleX,
-                    bubbleY = bubbleY,
-                    currentEdge = currentEdge,
+                MainBubbleWindowView(
                     isRecording = isRecording,
                     recordingDurationSeconds = recordingDurationSeconds,
+                    onToggleExpand = {
+                        if (isMenuExpanded) {
+                            hideMenuPopupWindow()
+                        } else {
+                            showMenuPopupWindow()
+                        }
+                    },
+                    onStopRecording = { stopCapture() },
                     onDrag = { dx, dy ->
+                        // Jika sedang terbuka menunya lalu digeser, tutup menu dulu
+                        if (isMenuExpanded) {
+                            hideMenuPopupWindow()
+                        }
                         val screenM = DisplayMetrics()
                         windowManager.defaultDisplay.getRealMetrics(screenM)
 
-                        bubbleX = (bubbleX + dx).coerceIn(0f, screenM.widthPixels.toFloat() - dpToPx(38f))
-                        bubbleY = (bubbleY + dy).coerceIn(0f, screenM.heightPixels.toFloat() - dpToPx(38f))
+                        val bubbleSize = dpToPx(36f)
+                        mainBubbleParams.x = (mainBubbleParams.x + dx.roundToInt()).coerceIn(0, screenM.widthPixels - bubbleSize)
+                        mainBubbleParams.y = (mainBubbleParams.y + dy.roundToInt()).coerceIn(0, screenM.heightPixels - bubbleSize)
 
-                        currentEdge = detectEdge(bubbleX, bubbleY, screenM.widthPixels, screenM.heightPixels)
-                    },
-                    onStartRecording = {
-                        val permIntent = Intent(this@FloatingOverlayService, CapturePermissionActivity::class.java).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        startActivity(permIntent)
-                    },
-                    onStopRecording = { stopCapture() },
-                    onToggleAreaSelect = { showAreaSelectionOverlay() },
-                    onClose = { stopSelf() }
+                        currentEdge = detectEdge(mainBubbleParams.x, mainBubbleParams.y, screenM.widthPixels, screenM.heightPixels)
+                        windowManager.updateViewLayout(mainBubbleView, mainBubbleParams)
+                    }
                 )
             }
         }
 
-        windowManager.addView(overlayComposeView, params)
+        windowManager.addView(mainBubbleView, mainBubbleParams)
+    }
+
+    /**
+     * Menampilkan Menu Expand di WindowManager KEDUA yang terpisah sepenuhnya dari bulatan utama!
+     * Dengan cara ini, mainBubbleParams TIDAK DISENTUH SAMA SEKALI dan bulatan utama 100% DIAM MEMATUNG.
+     */
+    private fun showMenuPopupWindow() {
+        if (menuPopupView != null || isRecording) return
+
+        val metrics = DisplayMetrics()
+        windowManager.defaultDisplay.getRealMetrics(metrics)
+        currentEdge = detectEdge(mainBubbleParams.x, mainBubbleParams.y, metrics.widthPixels, metrics.heightPixels)
+
+        val bubbleSize = dpToPx(36f)
+        val gap = dpToPx(8f)
+        // Ukuran kapsul menu:
+        // Jika vertikal (LEFT/RIGHT): lebar ~38dp, tinggi ~80dp
+        // Jika horizontal (TOP/BOTTOM): lebar ~80dp, tinggi ~38dp
+        val menuVertWidth = dpToPx(38f)
+        val menuVertHeight = dpToPx(80f)
+        val menuHorizWidth = dpToPx(80f)
+        val menuHorizHeight = dpToPx(38f)
+
+        val bx = mainBubbleParams.x
+        val by = mainBubbleParams.y
+
+        val (menuX, menuY) = when (currentEdge) {
+            BubbleEdge.LEFT -> {
+                // Muncul di sebelah kanan bulatan, sejajar tengah vertikal
+                val mx = bx + bubbleSize + gap
+                val my = (by + (bubbleSize - menuVertHeight) / 2).coerceIn(0, metrics.heightPixels - menuVertHeight)
+                Pair(mx, my)
+            }
+            BubbleEdge.RIGHT -> {
+                // Muncul di sebelah kiri bulatan, sejajar tengah vertikal
+                val mx = (bx - menuVertWidth - gap).coerceAtLeast(0)
+                val my = (by + (bubbleSize - menuVertHeight) / 2).coerceIn(0, metrics.heightPixels - menuVertHeight)
+                Pair(mx, my)
+            }
+            BubbleEdge.TOP -> {
+                // Muncul di bawah bulatan, sejajar tengah horizontal
+                val mx = (bx + (bubbleSize - menuHorizWidth) / 2).coerceIn(0, metrics.widthPixels - menuHorizWidth)
+                val my = by + bubbleSize + gap
+                Pair(mx, my)
+            }
+            BubbleEdge.BOTTOM -> {
+                // Muncul di atas bulatan, sejajar tengah horizontal
+                val mx = (bx + (bubbleSize - menuHorizWidth) / 2).coerceIn(0, metrics.widthPixels - menuHorizWidth)
+                val my = (by - menuHorizHeight - gap).coerceAtLeast(0)
+                Pair(mx, my)
+            }
+        }
+
+        menuPopupParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = menuX
+            y = menuY
+        }
+
+        menuPopupView = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(this@FloatingOverlayService)
+            setViewTreeViewModelStoreOwner(this@FloatingOverlayService)
+            setViewTreeSavedStateRegistryOwner(this@FloatingOverlayService)
+            setContent {
+                ExpandedMenuWindowView(
+                    currentEdge = currentEdge,
+                    onToggleAreaSelect = {
+                        hideMenuPopupWindow()
+                        showAreaSelectionOverlay()
+                    },
+                    onClose = {
+                        hideMenuPopupWindow()
+                        stopSelf()
+                    }
+                )
+            }
+        }
+
+        windowManager.addView(menuPopupView, menuPopupParams)
+        isMenuExpanded = true
+    }
+
+    private fun hideMenuPopupWindow() {
+        menuPopupView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {}
+            menuPopupView = null
+        }
+        isMenuExpanded = false
     }
 
     private fun showAreaSelectionOverlay() {
@@ -243,12 +351,15 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
     private fun hideAreaSelectionOverlay() {
         areaComposeView?.let {
-            windowManager.removeView(it)
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {}
             areaComposeView = null
         }
     }
 
     private fun startCapture() {
+        hideMenuPopupWindow()
         val proj = mediaProjection
         if (proj == null) {
             Toast.makeText(this, "MediaProjection tidak valid", Toast.LENGTH_SHORT).show()
@@ -407,7 +518,12 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
     override fun onDestroy() {
         stopCapture()
-        overlayComposeView?.let { windowManager.removeView(it) }
+        hideMenuPopupWindow()
+        mainBubbleView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {}
+        }
         hideAreaSelectionOverlay()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()

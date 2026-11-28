@@ -28,6 +28,7 @@ class GlScreenCropper(
     vibrancePercent: Int = 0,
     contrastPercent: Int = 0,
     denoisePercent: Int = 0,
+    isMirrored: Boolean = false,
     private val encoderSurface: Surface
 ) : SurfaceTexture.OnFrameAvailableListener {
 
@@ -59,8 +60,11 @@ class GlScreenCropper(
     private lateinit var texCoordBuffer: FloatBuffer
 
     // Normalized crop coordinates [0..1]
-    private val uLeft = (cropX.toFloat() / fullWidth.toFloat()).coerceIn(0f, 1f)
-    private val uRight = ((cropX + cropW).toFloat() / fullWidth.toFloat()).coerceIn(0f, 1f)
+    // Jika isMirrored = true, tukar koordinat uLeft <-> uRight sehingga gambar otomatis terbalik kanan-kiri (Zero Cost di GPU!)
+    private val rawULeft = (cropX.toFloat() / fullWidth.toFloat()).coerceIn(0f, 1f)
+    private val rawURight = ((cropX + cropW).toFloat() / fullWidth.toFloat()).coerceIn(0f, 1f)
+    private val uLeft = if (isMirrored) rawURight else rawULeft
+    private val uRight = if (isMirrored) rawULeft else rawURight
     private val vTop = (1f - (cropY.toFloat() / fullHeight.toFloat())).coerceIn(0f, 1f)
     private val vBottom = (1f - ((cropY + cropH).toFloat() / fullHeight.toFloat())).coerceIn(0f, 1f)
 

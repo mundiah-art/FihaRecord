@@ -145,6 +145,7 @@ fun SettingsScreen(
     var videoVibrancePct by remember { mutableIntStateOf(repo.videoVibrancePercent) }
     var videoContrastPct by remember { mutableIntStateOf(repo.videoContrastPercent) }
     var videoDenoisePct by remember { mutableIntStateOf(repo.videoDenoisePercent) }
+    var videoMirror by remember { mutableStateOf(repo.isVideoMirrorEnabled) }
     var isVideoExpanded by remember { mutableStateOf(false) }
 
     // States Kontrol
@@ -314,6 +315,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             val activeFilters = mutableListOf<String>()
+                            if (videoMirror) activeFilters.add("Mirror")
                             if (videoCasPct > 0) activeFilters.add("CAS $videoCasPct%")
                             if (videoUnsharpPct > 0) activeFilters.add("Unsharp $videoUnsharpPct%")
                             if (videoVibrancePct > 0) activeFilters.add("Vib $videoVibrancePct%")
@@ -431,6 +433,48 @@ fun SettingsScreen(
                             }
 
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                            // Toggle Mirror Video (Horizontal Flip Real-Time di GPU, Tanpa Encode Ulang)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.55f))
+                                    .clickable {
+                                        videoMirror = !videoMirror
+                                        repo.isVideoMirrorEnabled = videoMirror
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Flip,
+                                    contentDescription = "Mirror",
+                                    tint = if (videoMirror) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Mirror video (Balik Kanan-Kiri)",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Efek cermin real-time di GPU tanpa encode ulang",
+                                        fontSize = 9.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                SubCompactSwitch(
+                                    checked = videoMirror,
+                                    onCheckedChange = {
+                                        videoMirror = it
+                                        repo.isVideoMirrorEnabled = it
+                                    }
+                                )
+                            }
 
                             Text(
                                 text = "Filter Shader GPU Real-Time (Tanpa Re-encode Pasca-Rekam)",

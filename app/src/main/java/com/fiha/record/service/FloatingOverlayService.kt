@@ -675,7 +675,8 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             val vibrancePct = settingsRepo.videoVibrancePercent
             val contrastPct = settingsRepo.videoContrastPercent
             val denoisePct = settingsRepo.videoDenoisePercent
-            val useGlPipeline = hasCustomArea || casPct > 0 || unsharpPct > 0 || vibrancePct > 0 || contrastPct > 0 || denoisePct > 0
+            val mirrorEnabled = settingsRepo.isVideoMirrorEnabled
+            val useGlPipeline = hasCustomArea || mirrorEnabled || casPct > 0 || unsharpPct > 0 || vibrancePct > 0 || contrastPct > 0 || denoisePct > 0
 
             val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
             val tempFile = File(cacheDir, "temp_FihaRecord_$timeStamp.mp4")
@@ -709,6 +710,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                     vibrancePercent = vibrancePct,
                     contrastPercent = contrastPct,
                     denoisePercent = denoisePct,
+                    isMirrored = mirrorEnabled,
                     encoderSurface = encSurface
                 )
                 glCropper = cropper

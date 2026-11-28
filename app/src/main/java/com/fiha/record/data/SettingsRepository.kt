@@ -45,6 +45,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_VIDEO_VIBRANCE_PCT = "setting_video_vibrance_pct"
         private const val KEY_VIDEO_CONTRAST_PCT = "setting_video_contrast_pct"
         private const val KEY_VIDEO_DENOISE_PCT = "setting_video_denoise_pct"
+        private const val KEY_VIDEO_MIRROR = "setting_video_mirror"
 
         private const val KEY_COUNTDOWN_SEC = "setting_countdown_sec"
         private const val KEY_COUNTDOWN_IS_CUSTOM = "setting_countdown_is_custom"
@@ -202,6 +203,10 @@ class SettingsRepository(context: Context) {
     var videoDenoisePercent: Int
         get() = prefs.getInt(KEY_VIDEO_DENOISE_PCT, 0)
         set(value) = prefs.edit().putInt(KEY_VIDEO_DENOISE_PCT, value.coerceIn(0, 100)).apply()
+
+    var isVideoMirrorEnabled: Boolean
+        get() = prefs.getBoolean(KEY_VIDEO_MIRROR, false)
+        set(value) = prefs.edit().putBoolean(KEY_VIDEO_MIRROR, value).apply()
 
     // Countdown: 0 = Off, 3, 5, 10, atau custom
     var countdownSeconds: Int

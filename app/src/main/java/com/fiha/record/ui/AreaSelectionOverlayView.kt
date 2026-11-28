@@ -36,7 +36,6 @@ fun AreaSelectionOverlayView(
     val screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
 
-    // DEFAULT 9:16 dan langsung selebar layar
     var boxWidthPx by remember { mutableStateOf(screenWidthPx) }
     var selectedRatio by remember { mutableStateOf(AspectRatioOption.RATIO_9_16) }
     var boxHeightPx by remember {
@@ -78,7 +77,7 @@ fun AreaSelectionOverlayView(
     }
 
     val redColor = Color(0xFFE53935)
-    val gridLineColor = Color(0x66E53935) // Garis bantu semi-transparan elegan
+    val gridLineColor = Color(0x66E53935)
 
     Box(
         modifier = Modifier
@@ -93,8 +92,9 @@ fun AreaSelectionOverlayView(
                     width = with(density) { boxWidthPx.toDp() },
                     height = with(density) { boxHeightPx.toDp() }
                 )
-                .border(1.5.dp, redColor, RoundedCornerShape(4.dp)) // Garis merah lebih tipis
+                .border(1.5.dp, redColor, RoundedCornerShape(4.dp))
                 .background(Color.Transparent)
+                // Gesture drag di tengah kotak untuk menggeser posisi
                 .pointerInput(Unit) {
                     detectDragGestures { change, dragAmount ->
                         change.consume()
@@ -103,54 +103,111 @@ fun AreaSelectionOverlayView(
                     }
                 }
         ) {
-            // Garis Bantu Kamera (Rule of Thirds: 2 Vertikal & 2 Horizontal)
+            // Garis Kisi Bantu (2 Vertikal & 2 Horizontal)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-
                 val strokeWidth = 1.dp.toPx()
 
-                // 2 Garis Vertikal (1/3 dan 2/3)
-                drawLine(
-                    color = gridLineColor,
-                    start = Offset(w / 3f, 0f),
-                    end = Offset(w / 3f, h),
-                    strokeWidth = strokeWidth
-                )
-                drawLine(
-                    color = gridLineColor,
-                    start = Offset(2f * w / 3f, 0f),
-                    end = Offset(2f * w / 3f, h),
-                    strokeWidth = strokeWidth
-                )
-
-                // 2 Garis Horizontal (1/3 dan 2/3)
-                drawLine(
-                    color = gridLineColor,
-                    start = Offset(0f, h / 3f),
-                    end = Offset(w, h / 3f),
-                    strokeWidth = strokeWidth
-                )
-                drawLine(
-                    color = gridLineColor,
-                    start = Offset(0f, 2f * h / 3f),
-                    end = Offset(w, 2f * h / 3f),
-                    strokeWidth = strokeWidth
-                )
+                drawLine(gridLineColor, Offset(w / 3f, 0f), Offset(w / 3f, h), strokeWidth)
+                drawLine(gridLineColor, Offset(2f * w / 3f, 0f), Offset(2f * w / 3f, h), strokeWidth)
+                drawLine(gridLineColor, Offset(0f, h / 3f), Offset(w, h / 3f), strokeWidth)
+                drawLine(gridLineColor, Offset(0f, 2f * h / 3f), Offset(w, 2f * h / 3f), strokeWidth)
             }
 
-            // Handle Resize di sudut kanan bawah (warna merah serasi)
+            // ================= 4 KOTAK HANDLE RESIZE DI TIAP SUDUT =================
+
+            // 1. POJOK KIRI ATAS (TOP-START)
             Box(
                 modifier = Modifier
-                    .size(26.dp)
-                    .align(Alignment.BottomEnd)
-                    .background(redColor, CircleShape)
+                    .size(24.dp)
+                    .align(Alignment.TopStart)
+                    .background(redColor, RoundedCornerShape(2.dp))
                     .pointerInput(selectedRatio) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
-                            boxWidthPx += dragAmount.x
+                            val deltaX = dragAmount.x
+                            val newW = boxWidthPx - deltaX
+                            if (newW in 150f..screenWidthPx) {
+                                boxWidthPx = newW
+                                offsetX = (offsetX + deltaX).coerceAtLeast(0f)
+                                if (selectedRatio == AspectRatioOption.FREE) {
+                                    val deltaY = dragAmount.y
+                                    boxHeightPx = (boxHeightPx - deltaY).coerceIn(150f, screenHeightPx)
+                                    offsetY = (offsetY + deltaY).coerceAtLeast(0f)
+                                } else {
+                                    val oldH = boxHeightPx
+                                    boxHeightPx = boxWidthPx / selectedRatio.ratio!!
+                                    offsetY = (offsetY + (oldH - boxHeightPx)).coerceAtLeast(0f)
+                                }
+                            }
+                            clampBounds()
+                        }
+                    }
+            )
+
+            // 2. POJOK KANAN ATAS (TOP-END)
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .align(Alignment.TopEnd)
+                    .background(redColor, RoundedCornerShape(2.dp))
+                    .pointerInput(selectedRatio) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            val deltaX = dragAmount.x
+                            boxWidthPx = (boxWidthPx + deltaX).coerceIn(150f, screenWidthPx - offsetX)
                             if (selectedRatio == AspectRatioOption.FREE) {
-                                boxHeightPx += dragAmount.y
+                                val deltaY = dragAmount.y
+                                boxHeightPx = (boxHeightPx - deltaY).coerceIn(150f, screenHeightPx)
+                                offsetY = (offsetY + deltaY).coerceAtLeast(0f)
+                            } else {
+                                val oldH = boxHeightPx
+                                boxHeightPx = boxWidthPx / selectedRatio.ratio!!
+                                offsetY = (offsetY + (oldH - boxHeightPx)).coerceAtLeast(0f)
+                            }
+                            clampBounds()
+                        }
+                    }
+            )
+
+            // 3. POJOK KIRI BAWAH (BOTTOM-START)
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .align(Alignment.BottomStart)
+                    .background(redColor, RoundedCornerShape(2.dp))
+                    .pointerInput(selectedRatio) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            val deltaX = dragAmount.x
+                            val newW = boxWidthPx - deltaX
+                            if (newW in 150f..screenWidthPx) {
+                                boxWidthPx = newW
+                                offsetX = (offsetX + deltaX).coerceAtLeast(0f)
+                                if (selectedRatio == AspectRatioOption.FREE) {
+                                    boxHeightPx = (boxHeightPx + dragAmount.y).coerceIn(150f, screenHeightPx - offsetY)
+                                } else {
+                                    boxHeightPx = boxWidthPx / selectedRatio.ratio!!
+                                }
+                            }
+                            clampBounds()
+                        }
+                    }
+            )
+
+            // 4. POJOK KANAN BAWAH (BOTTOM-END)
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .align(Alignment.BottomEnd)
+                    .background(redColor, RoundedCornerShape(2.dp))
+                    .pointerInput(selectedRatio) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            boxWidthPx = (boxWidthPx + dragAmount.x).coerceIn(150f, screenWidthPx - offsetX)
+                            if (selectedRatio == AspectRatioOption.FREE) {
+                                boxHeightPx = (boxHeightPx + dragAmount.y).coerceIn(150f, screenHeightPx - offsetY)
                             } else {
                                 boxHeightPx = boxWidthPx / selectedRatio.ratio!!
                             }

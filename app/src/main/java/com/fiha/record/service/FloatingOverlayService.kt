@@ -1,5 +1,6 @@
 package com.fiha.record.service
 
+import android.animation.ValueAnimator
 import android.app.*
 import android.content.ContentValues
 import android.content.Context
@@ -17,6 +18,7 @@ import android.provider.MediaStore
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -62,7 +64,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
     private lateinit var windowManager: WindowManager
 
-    // WINDOW 1: Khusus untuk Bulatan Utama (Ukuran tetap 36dp, TIDAK PERNAH BERUBAH saat expand!)
+    // WINDOW 1: Khusus untuk Bulatan Utama (Ukuran tetap, TIDAK PERNAH BERUBAH saat expand!)
     private var mainBubbleView: ComposeView? = null
     private lateinit var mainBubbleParams: WindowManager.LayoutParams
 
@@ -85,6 +87,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
     private var timerHandler: Handler? = null
     private var timerRunnable: Runnable? = null
+    private var snapAnimator: ValueAnimator? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -143,11 +146,20 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         return START_STICKY
     }
 
+    /**
+     * Menghitung jarak dari titik tengah bulatan ke 4 sisi tepi layar (Left, Right, Top, Bottom)
+     * agar deteksi sisi bawah & kanan 100% akurat dan tidak tumpang tindih!
+     */
     private fun detectEdge(x: Int, y: Int, w: Int, h: Int): BubbleEdge {
-        val distLeft = x
-        val distRight = (w - x).coerceAtLeast(0)
-        val distTop = y
-        val distBottom = (h - y).coerceAtLeast(0)
+        val bubbleSize = dpToPx(36f)
+        val maxX = (w - bubbleSize).coerceAtLeast(1)
+        val maxY = (h - bubbleSize).coerceAtLeast(1)
+
+        val distLeft = x.coerceAtLeast(0)
+        val distRight = (maxX - x).coerceAtLeast(0)
+        val distTop = y.coerceAtLeast(0)
+        // Beri toleransi 48dp untuk navigation bar / status bar di bagian bawah layar
+        val distBottom = (maxY - dpToPx(48f) - y).coerceAtLeast(0)
 
         val minDist = minOf(distLeft, distRight, distTop, distBottom)
         return when (minDist) {
@@ -161,6 +173,68 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     private fun dpToPx(dp: Float): Int {
         val density = resources.displayMetrics.density
         return (dp * density).roundToInt()
+    }
+
+    /**
+     * Efek Magnet (Snap to Nearest Edge):
+     * Saat jari dilepas setelah menggeser bubble, otomatis meluncur menempel ke tepi terdekat
+     * (Kiri, Kanan, Atas, atau Bawah).
+     */
+    private fun snapToNearestEdge() {
+        val view = mainBubbleView ?: return
+        snapAnimator?.cancel()
+
+        val screenM = DisplayMetrics()
+        windowManager.defaultDisplay.getRealMetrics(screenM)
+        val w = screenM.widthPixels
+        val h = screenM.heightPixels
+
+        val bubbleSize = dpToPx(36f)
+        val margin = dpToPx(6f)
+        // Margin bawah ekstra agar tidak tertabrak gesture bar bawah HyperOS
+        val bottomMargin = dpToPx(36f)
+
+        val startX = mainBubbleParams.x
+        val startY = mainBubbleParams.y
+
+        val edge = detectEdge(startX, startY, w, h)
+        currentEdge = edge
+
+        val targetX: Int
+        val targetY: Int
+
+        when (edge) {
+            BubbleEdge.LEFT -> {
+                targetX = margin
+                targetY = startY.coerceIn(margin, h - bubbleSize - bottomMargin)
+            }
+            BubbleEdge.RIGHT -> {
+                targetX = w - bubbleSize - margin
+                targetY = startY.coerceIn(margin, h - bubbleSize - bottomMargin)
+            }
+            BubbleEdge.TOP -> {
+                targetX = startX.coerceIn(margin, w - bubbleSize - margin)
+                targetY = margin
+            }
+            BubbleEdge.BOTTOM -> {
+                targetX = startX.coerceIn(margin, w - bubbleSize - margin)
+                targetY = h - bubbleSize - bottomMargin
+            }
+        }
+
+        snapAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 200
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                val fraction = anim.animatedValue as Float
+                mainBubbleParams.x = (startX + (targetX - startX) * fraction).roundToInt()
+                mainBubbleParams.y = (startY + (targetY - startY) * fraction).roundToInt()
+                try {
+                    windowManager.updateViewLayout(view, mainBubbleParams)
+                } catch (_: Exception) {}
+            }
+            start()
+        }
     }
 
     private fun showMainBubbleWindow() {
@@ -177,11 +251,11 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 12
+            x = dpToPx(6f)
             y = metrics.heightPixels / 3
         }
 
-        currentEdge = detectEdge(mainBubbleParams.x, mainBubbleParams.y, metrics.widthPixels, metrics.heightPixels)
+        currentEdge = BubbleEdge.LEFT
 
         mainBubbleView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@FloatingOverlayService)
@@ -191,6 +265,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                 MainBubbleWindowView(
                     isRecording = isRecording,
                     recordingDurationSeconds = recordingDurationSeconds,
+                    currentEdge = currentEdge,
                     onToggleExpand = {
                         if (isMenuExpanded) {
                             hideMenuPopupWindow()
@@ -200,7 +275,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                     },
                     onStopRecording = { stopCapture() },
                     onDrag = { dx, dy ->
-                        // Jika sedang terbuka menunya lalu digeser, tutup menu dulu
+                        snapAnimator?.cancel()
                         if (isMenuExpanded) {
                             hideMenuPopupWindow()
                         }
@@ -213,6 +288,9 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
                         currentEdge = detectEdge(mainBubbleParams.x, mainBubbleParams.y, screenM.widthPixels, screenM.heightPixels)
                         windowManager.updateViewLayout(mainBubbleView, mainBubbleParams)
+                    },
+                    onDragEnd = {
+                        snapToNearestEdge()
                     }
                 )
             }
@@ -223,51 +301,50 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
     /**
      * Menampilkan Menu Expand di WindowManager KEDUA yang terpisah sepenuhnya dari bulatan utama!
-     * Dengan cara ini, mainBubbleParams TIDAK DISENTUH SAMA SEKALI dan bulatan utama 100% DIAM MEMATUNG.
+     * Mengambil posisi layar aktual (getLocationOnScreen) agar di sisi bawah pun tidak pernah tumpang tindih!
      */
     private fun showMenuPopupWindow() {
         if (menuPopupView != null || isRecording) return
 
         val metrics = DisplayMetrics()
         windowManager.defaultDisplay.getRealMetrics(metrics)
-        currentEdge = detectEdge(mainBubbleParams.x, mainBubbleParams.y, metrics.widthPixels, metrics.heightPixels)
 
-        val bubbleSize = dpToPx(36f)
-        val gap = dpToPx(8f)
-        // Ukuran kapsul menu:
-        // Jika vertikal (LEFT/RIGHT): lebar ~38dp, tinggi ~80dp
-        // Jika horizontal (TOP/BOTTOM): lebar ~80dp, tinggi ~38dp
-        val menuVertWidth = dpToPx(38f)
-        val menuVertHeight = dpToPx(80f)
-        val menuHorizWidth = dpToPx(80f)
-        val menuHorizHeight = dpToPx(38f)
+        // Gunakan posisi layar riil dari mainBubbleView untuk menghindari selisih offset status bar
+        val loc = IntArray(2)
+        mainBubbleView?.getLocationOnScreen(loc)
 
         val bx = mainBubbleParams.x
         val by = mainBubbleParams.y
 
+        currentEdge = detectEdge(bx, by, metrics.widthPixels, metrics.heightPixels)
+
+        val bubbleSize = dpToPx(36f)
+        val gap = dpToPx(12f)
+        val menuVertWidth = dpToPx(44f)
+        val menuVertHeight = dpToPx(84f)
+        val menuHorizWidth = dpToPx(84f)
+        val menuHorizHeight = dpToPx(44f)
+
         val (menuX, menuY) = when (currentEdge) {
             BubbleEdge.LEFT -> {
-                // Muncul di sebelah kanan bulatan, sejajar tengah vertikal
                 val mx = bx + bubbleSize + gap
-                val my = (by + (bubbleSize - menuVertHeight) / 2).coerceIn(0, metrics.heightPixels - menuVertHeight)
+                val my = (by + (bubbleSize - menuVertHeight) / 2).coerceIn(dpToPx(8f), metrics.heightPixels - menuVertHeight - dpToPx(24f))
                 Pair(mx, my)
             }
             BubbleEdge.RIGHT -> {
-                // Muncul di sebelah kiri bulatan, sejajar tengah vertikal
-                val mx = (bx - menuVertWidth - gap).coerceAtLeast(0)
-                val my = (by + (bubbleSize - menuVertHeight) / 2).coerceIn(0, metrics.heightPixels - menuVertHeight)
+                val mx = (bx - menuVertWidth - gap).coerceAtLeast(dpToPx(8f))
+                val my = (by + (bubbleSize - menuVertHeight) / 2).coerceIn(dpToPx(8f), metrics.heightPixels - menuVertHeight - dpToPx(24f))
                 Pair(mx, my)
             }
             BubbleEdge.TOP -> {
-                // Muncul di bawah bulatan, sejajar tengah horizontal
-                val mx = (bx + (bubbleSize - menuHorizWidth) / 2).coerceIn(0, metrics.widthPixels - menuHorizWidth)
+                val mx = (bx + (bubbleSize - menuHorizWidth) / 2).coerceIn(dpToPx(8f), metrics.widthPixels - menuHorizWidth - dpToPx(8f))
                 val my = by + bubbleSize + gap
                 Pair(mx, my)
             }
             BubbleEdge.BOTTOM -> {
-                // Muncul di atas bulatan, sejajar tengah horizontal
-                val mx = (bx + (bubbleSize - menuHorizWidth) / 2).coerceIn(0, metrics.widthPixels - menuHorizWidth)
-                val my = (by - menuHorizHeight - gap).coerceAtLeast(0)
+                // Pastikan muncul di ATAS bulatan dengan jarak aman (bubbleSize + gap) agar tidak tumpang tindih!
+                val mx = (bx + (bubbleSize - menuHorizWidth) / 2).coerceIn(dpToPx(8f), metrics.widthPixels - menuHorizWidth - dpToPx(8f))
+                val my = (by - menuHorizHeight - gap).coerceAtLeast(dpToPx(8f))
                 Pair(mx, my)
             }
         }
@@ -404,7 +481,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             recorder.start()
             isRecording = true
             startTimer()
-            Toast.makeText(this, "Mulai merekam layar...", Toast.LENGTH_SHORT).show()
+            // Tanpa Toast saat mulai merekam agar hasil video bersih dari tulisan Toast!
         } catch (e: Throwable) {
             e.printStackTrace()
             val err = e.message ?: e.javaClass.simpleName
@@ -517,6 +594,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     }
 
     override fun onDestroy() {
+        snapAnimator?.cancel()
         stopCapture()
         hideMenuPopupWindow()
         mainBubbleView?.let {

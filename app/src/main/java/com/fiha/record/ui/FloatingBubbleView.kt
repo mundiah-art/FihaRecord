@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -31,48 +32,106 @@ enum class BubbleEdge {
 fun MainBubbleWindowView(
     isRecording: Boolean,
     recordingDurationSeconds: Long,
+    currentEdge: BubbleEdge,
     onToggleExpand: () -> Unit,
     onStopRecording: () -> Unit,
-    onDrag: (Float, Float) -> Unit
+    onDrag: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit
 ) {
-    fun formatDuration(seconds: Long): String {
-        val m = seconds / 60
-        val s = seconds % 60
-        return String.format("%02d:%02d", m, s)
-    }
+    fun formatMinutes(seconds: Long): String = String.format("%02d", seconds / 60)
+    fun formatSeconds(seconds: Long): String = String.format("%02d", seconds % 60)
+    fun formatDuration(seconds: Long): String = String.format("%02d:%02d", seconds / 60, seconds % 60)
+
+    val isHorizontalEdge = currentEdge == BubbleEdge.TOP || currentEdge == BubbleEdge.BOTTOM
 
     if (isRecording) {
-        Surface(
-            modifier = Modifier
-                .height(30.dp)
-                .shadow(4.dp, RoundedCornerShape(15.dp))
-                .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        onDrag(dragAmount.x, dragAmount.y)
+        if (isHorizontalEdge) {
+            // Di tepi ATAS / BAWAH: Kapsul Timer HORIZONTAL
+            Surface(
+                modifier = Modifier
+                    .height(28.dp)
+                    .shadow(4.dp, RoundedCornerShape(14.dp))
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                onDrag(dragAmount.x, dragAmount.y)
+                            },
+                            onDragEnd = { onDragEnd() },
+                            onDragCancel = { onDragEnd() }
+                        )
                     }
-                }
-                .clickable { onStopRecording() },
-            shape = RoundedCornerShape(15.dp),
-            color = Color(0xE6B3261E),
-            tonalElevation = 4.dp
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    .clickable { onStopRecording() },
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xE6B3261E),
+                tonalElevation = 4.dp
             ) {
-                Icon(
-                    imageVector = Icons.Default.Stop,
-                    contentDescription = "Stop Record",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = formatDuration(recordingDurationSeconds),
-                    color = Color.White,
-                    fontSize = 11.sp
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Stop,
+                        contentDescription = "Stop Record",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = formatDuration(recordingDurationSeconds),
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        } else {
+            // Di tepi KIRI / KANAN: Kapsul Timer VERTIKAL (Ramping menempel di pinggir layar)
+            Surface(
+                modifier = Modifier
+                    .width(28.dp)
+                    .shadow(4.dp, RoundedCornerShape(14.dp))
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                onDrag(dragAmount.x, dragAmount.y)
+                            },
+                            onDragEnd = { onDragEnd() },
+                            onDragCancel = { onDragEnd() }
+                        )
+                    }
+                    .clickable { onStopRecording() },
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xE6B3261E),
+                tonalElevation = 4.dp
+            ) {
+                Column(
+                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Stop,
+                        contentDescription = "Stop Record",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = formatMinutes(recordingDurationSeconds),
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        lineHeight = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = formatSeconds(recordingDurationSeconds),
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        lineHeight = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     } else {
@@ -83,10 +142,14 @@ fun MainBubbleWindowView(
                 .clip(CircleShape)
                 .background(Color(0xFF2196F3))
                 .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        onDrag(dragAmount.x, dragAmount.y)
-                    }
+                    detectDragGestures(
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onDrag(dragAmount.x, dragAmount.y)
+                        },
+                        onDragEnd = { onDragEnd() },
+                        onDragCancel = { onDragEnd() }
+                    )
                 }
                 .clickable { onToggleExpand() },
             contentAlignment = Alignment.Center

@@ -59,6 +59,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_AUTOCLIP_QWEN_MODEL = "setting_autoclip_qwen_model"
         private const val KEY_AUTOCLIP_SLSR_ENABLED = "setting_autoclip_slsr_enabled"
         private const val KEY_AUTOCLIP_COPY_CAPTION = "setting_autoclip_copy_caption"
+        private const val KEY_AUTOCLIP_AUTO_OPEN_TERM = "setting_autoclip_auto_open_term"
         private const val KEY_AUTOCLIP_DELETE_RAW = "setting_autoclip_delete_raw"
         private const val KEY_AUTOCLIP_KEY_INDEX = "setting_autoclip_key_index"
 
@@ -85,6 +86,10 @@ class SettingsRepository(context: Context) {
     var isAutoClipCopyCaptionEnabled: Boolean
         get() = prefs.getBoolean(KEY_AUTOCLIP_COPY_CAPTION, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTOCLIP_COPY_CAPTION, value).apply()
+
+    var isAutoClipAutoOpenTerminalEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTOCLIP_AUTO_OPEN_TERM, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTOCLIP_AUTO_OPEN_TERM, value).apply()
 
     var isAutoClipDeleteRawEnabled: Boolean
         get() = prefs.getBoolean(KEY_AUTOCLIP_DELETE_RAW, true)

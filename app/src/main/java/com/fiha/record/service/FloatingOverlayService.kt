@@ -819,6 +819,10 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         appendTerminalLog("$ autoclip --input ${rawFile.name}")
         updateServiceNotification("AutoClip [1/5]: Mengekstrak Audio...")
 
+        if (settingsRepo.isAutoClipAutoOpenTerminalEnabled) {
+            showTerminalLogWindow()
+        }
+
         Thread({
             try {
                 val processor = AutoClipProcessor(this@FloatingOverlayService, settingsRepo)

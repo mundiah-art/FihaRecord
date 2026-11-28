@@ -138,6 +138,7 @@ fun SettingsScreen(
     var autoClipQwenModel by remember { mutableStateOf(repo.autoClipQwenModel) }
     var autoClipSlsr by remember { mutableStateOf(repo.isAutoClipSlsrEnabled) }
     var autoClipCopyCaption by remember { mutableStateOf(repo.isAutoClipCopyCaptionEnabled) }
+    var autoClipAutoOpenTerm by remember { mutableStateOf(repo.isAutoClipAutoOpenTerminalEnabled) }
     var showApiKeyDialog by remember { mutableStateOf(false) }
     var showQwenModelDialog by remember { mutableStateOf(false) }
 
@@ -728,6 +729,48 @@ fun SettingsScreen(
                                 onClick = {
                                     autoClipCopyCaption = !autoClipCopyCaption
                                     repo.isAutoClipCopyCaptionEnabled = autoClipCopyCaption
+                                }
+                            )
+                        }
+
+                        // - Toggle Auto-Open Floating Terminal Log selesai rekam
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .clickable {
+                                    autoClipAutoOpenTerm = !autoClipAutoOpenTerm
+                                    repo.isAutoClipAutoOpenTerminalEnabled = autoClipAutoOpenTerm
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Terminal,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Auto-Open Log Terminal",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Buka jendela log otomatis saat selesai rekam (bisa di-minimize)",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = autoClipAutoOpenTerm,
+                                onCheckedChange = {
+                                    autoClipAutoOpenTerm = it
+                                    repo.isAutoClipAutoOpenTerminalEnabled = it
                                 }
                             )
                         }

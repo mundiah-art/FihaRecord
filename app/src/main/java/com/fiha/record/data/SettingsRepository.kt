@@ -38,7 +38,7 @@ class SettingsRepository(context: Context) {
 
         private const val KEY_AUDIO_MODE = "setting_audio_mode"
         private const val KEY_VIDEO_RES = "setting_video_res"
-        private const val KEY_VIDEO_MBPS = "setting_video_mbps"
+        private const val KEY_VIDEO_MBPS = "setting_video_mbps_v2"
         private const val KEY_VIDEO_FPS = "setting_video_fps"
         private const val KEY_VIDEO_CAS_PCT = "setting_video_cas_pct"
         private const val KEY_VIDEO_UNSHARP_PCT = "setting_video_unsharp_pct"
@@ -176,7 +176,7 @@ class SettingsRepository(context: Context) {
         set(value) = prefs.edit().putString(KEY_VIDEO_RES, value.name).apply()
 
     var videoBitrateMbps: Int
-        get() = prefs.getInt(KEY_VIDEO_MBPS, 8)
+        get() = prefs.getInt(KEY_VIDEO_MBPS, 4)
         set(value) = prefs.edit().putInt(KEY_VIDEO_MBPS, value.coerceIn(1, 50)).apply()
 
     var videoFps: Int

@@ -381,12 +381,12 @@ fun SettingsScreen(
                             // Kualitas (Mbps)
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
-                                    text = "Bitrate (Mbps)",
+                                    text = "Bitrate (Mbps) • High Profile VBR Hemat Ukuran",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                val mbpsOptions = listOf(4, 6, 8, 12, 16, 24)
+                                val mbpsOptions = listOf(2, 3, 4, 5, 6, 8)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)

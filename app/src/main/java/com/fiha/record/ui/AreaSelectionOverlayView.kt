@@ -1,5 +1,6 @@
 package com.fiha.record.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -13,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -34,7 +36,7 @@ fun AreaSelectionOverlayView(
     val screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
 
-    // DEFAULT 9:16 dan LANGSUNG PENUH KE PINGGIR LAYAR (lebar = 100% screenWidthPx)
+    // DEFAULT 9:16 dan langsung selebar layar
     var boxWidthPx by remember { mutableStateOf(screenWidthPx) }
     var selectedRatio by remember { mutableStateOf(AspectRatioOption.RATIO_9_16) }
     var boxHeightPx by remember {
@@ -60,7 +62,6 @@ fun AreaSelectionOverlayView(
             boxHeightPx = boxHeightPx.coerceIn(150f, maxH)
         }
 
-        // Terkunci di dalam layar
         offsetX = offsetX.coerceIn(0f, (screenWidthPx - boxWidthPx).coerceAtLeast(0f))
         offsetY = offsetY.coerceIn(0f, (screenHeightPx - boxHeightPx).coerceAtLeast(0f))
     }
@@ -76,12 +77,15 @@ fun AreaSelectionOverlayView(
         clampBounds()
     }
 
+    val redColor = Color(0xFFE53935)
+    val gridLineColor = Color(0x66E53935) // Garis bantu semi-transparan elegan
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0x33000000))
     ) {
-        // Kotak Area Seleksi yang langsung pas memenuhi pinggir
+        // Kotak Area Seleksi
         Box(
             modifier = Modifier
                 .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
@@ -89,7 +93,7 @@ fun AreaSelectionOverlayView(
                     width = with(density) { boxWidthPx.toDp() },
                     height = with(density) { boxHeightPx.toDp() }
                 )
-                .border(2.5.dp, Color(0xFF00FF66), RoundedCornerShape(8.dp))
+                .border(1.5.dp, redColor, RoundedCornerShape(4.dp)) // Garis merah lebih tipis
                 .background(Color.Transparent)
                 .pointerInput(Unit) {
                     detectDragGestures { change, dragAmount ->
@@ -99,12 +103,48 @@ fun AreaSelectionOverlayView(
                     }
                 }
         ) {
-            // Handle Resize di sudut kanan bawah
+            // Garis Bantu Kamera (Rule of Thirds: 2 Vertikal & 2 Horizontal)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+
+                val strokeWidth = 1.dp.toPx()
+
+                // 2 Garis Vertikal (1/3 dan 2/3)
+                drawLine(
+                    color = gridLineColor,
+                    start = Offset(w / 3f, 0f),
+                    end = Offset(w / 3f, h),
+                    strokeWidth = strokeWidth
+                )
+                drawLine(
+                    color = gridLineColor,
+                    start = Offset(2f * w / 3f, 0f),
+                    end = Offset(2f * w / 3f, h),
+                    strokeWidth = strokeWidth
+                )
+
+                // 2 Garis Horizontal (1/3 dan 2/3)
+                drawLine(
+                    color = gridLineColor,
+                    start = Offset(0f, h / 3f),
+                    end = Offset(w, h / 3f),
+                    strokeWidth = strokeWidth
+                )
+                drawLine(
+                    color = gridLineColor,
+                    start = Offset(0f, 2f * h / 3f),
+                    end = Offset(w, 2f * h / 3f),
+                    strokeWidth = strokeWidth
+                )
+            }
+
+            // Handle Resize di sudut kanan bawah (warna merah serasi)
             Box(
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(26.dp)
                     .align(Alignment.BottomEnd)
-                    .background(Color(0xFF00FF66), CircleShape)
+                    .background(redColor, CircleShape)
                     .pointerInput(selectedRatio) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
@@ -161,7 +201,7 @@ fun AreaSelectionOverlayView(
                             boxHeightPx.toInt()
                         )
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB3261E)),
+                    colors = ButtonDefaults.buttonColors(containerColor = redColor),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp)
                 ) {
                     Icon(Icons.Default.FiberManualRecord, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))

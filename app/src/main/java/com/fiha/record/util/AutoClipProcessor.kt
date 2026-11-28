@@ -528,15 +528,16 @@ class AutoClipProcessor(
         val prompt = if (isSingleSuperHook) {
             buildString {
                 append("Kamu adalah Editor Video TikTok Viral & Copywriter ahli retensi tinggi.\n")
-                append("Dari transkrip video berdurasi ~${videoDur.roundToInt()} detik di bawah ini, rancang HANYA 1 KLIP KOMPILASI SUPER HOOK TERBAIK (total durasi gabungan 35 hingga 50 detik).\n\n")
+                append("Dari transkrip video berdurasi ~${videoDur.roundToInt()} detik di bawah ini, rancang HANYA 1 KLIP KOMPILASI SUPER HOOK TERBAIK. Semakin panjang durasi gabungannya semakin bagus (target 60 hingga 120 detik jika materi cukup).\n\n")
                 append(priceShieldRules)
-                append("ATURAN MODE TUNGGAL (SUPER HOOK + PRICE SHIELD):\n")
-                append("1. FOKUS UTAMA ADALAH HOOK PALING MELEDAK: Pilih 1 bagian awal (part pertama) yang kalimatnya paling bikin orang penasaran / berhenti scroll.\n")
-                append("2. BEBAS POTONG-SAMBUNG (MULTI-PART): Kamu BISA menggabungkan 1 hingga 3 rentang segmen (`parts`) terbaik dari bagian mana pun di video untuk membuang jeda yang membosankan maupun membuang segmen BAHAYA HARGA (urutan waktu segmen harus maju).\n")
-                append("3. JUDUL HOOK (title): Buat 2-4 kata singkat yang menggambarkan inti hook klip tersebut (tanpa tanda baca, untuk nama file).\n")
-                append("4. CAPTION & HASHTAG (caption): Buat caption TikTok Affiliate yang menarik tanpa menyebut harga/promo/link/stok + baris baru berisi 5 hashtag relevan (termasuk #racuntiktok #ootdwanita #fyp).\n\n")
+                append("ATURAN MODE TUNGGAL (PRIORITAS BERURUTAN):\n")
+                append("1. PRIORITAS #1 — HOOK PALING MELEDAK: Part pertama (index 0 di array `parts`) WAJIB berisi kalimat HOOK TERKUAT dari bagian mana pun di video agar penonton langsung berhenti scroll!\n")
+                append("2. PRIORITAS #2 — FILTER ANGKA HARGA: Jangan masukkan segmen yang menyebut angka nominal harga uang (`price_segment_ids`).\n")
+                append("3. PRIORITAS #3 — MIX & TAMBAH DURASI: Setelah part hook pertama, bebas potong-sambung dan acak urutan (boleh lompat ke awal/tengah/akhir video) untuk menggabungkan sebanyak mungkin blok bagian menarik yang tersisa agar durasi klip panjang dan padat. Pastikan setiap `part` minimal berdurasi ~8-12 detik (jangan terlalu singkat/patah-patah) dan jangan mengulang segmen yang sama.\n")
+                append("4. JUDUL HOOK (title): Buat 2-4 kata singkat yang menggambarkan inti hook klip tersebut (tanpa tanda baca, untuk nama file).\n")
+                append("5. CAPTION & HASHTAG (caption): Buat caption TikTok Affiliate yang menarik tanpa menyebut harga/promo/link/stok + baris baru berisi 5 hashtag relevan (termasuk #racuntiktok #ootdwanita #fyp).\n\n")
                 append("Kembalikan HANYA JSON valid dengan format berikut:\n")
-                append("{\"price_segment_ids\":[5,11],\"clips\":[{\"title\":\"Blouse Rayon Super Adem\",\"hook_quote\":\"kalimat hook pembuka\",\"caption\":\"Blouse Rayon Twill Premium! Bahan super adem, jatuh, dan nyaman dipakai harian maupun OOTD ✨ Langsung cek keranjang kuning ya!\\n#blouserayon #atasanwanita #racuntiktok #ootdwanita #fyp\",\"parts\":[{\"start_segment\":3,\"end_segment\":4},{\"start_segment\":6,\"end_segment\":10}]}]}\n\n")
+                append("{\"price_segment_ids\":[5,11],\"clips\":[{\"title\":\"Blouse Rayon Super Adem\",\"hook_quote\":\"kalimat hook pembuka\",\"caption\":\"Blouse Rayon Twill Premium! Bahan super adem, jatuh, dan nyaman dipakai harian maupun OOTD ✨ Langsung cek keranjang kuning ya!\\n#blouserayon #atasanwanita #racuntiktok #ootdwanita #fyp\",\"parts\":[{\"start_segment\":12,\"end_segment\":16},{\"start_segment\":1,\"end_segment\":4},{\"start_segment\":6,\"end_segment\":10}]}]}\n\n")
                 append("TRANSKRIP:\n$transcriptTxt")
             }
         } else {
@@ -657,10 +658,11 @@ class AutoClipProcessor(
     }
 
     /**
-     * Mode Tunggal (Super Hook + Price Shield):
+     * Mode Tunggal (Super Hook + Price Shield + Auto-Mix Duration):
      * - Output HANYA 1 Klip.
-     * - Mendukung multi-part (potong-gabung beberapa bagian hook & highlight terbaik dari Qwen).
-     * - Segmen harga/terlarang dipotong paksa (excised) dengan margin keamanan 0.25 detik!
+     * - Prioritas #1: Part pertama adalah Hook terkuat dari Qwen.
+     * - Prioritas #2: Segmen angka harga (blockedSegmentIds) dibuang.
+     * - Prioritas #3: Bebas acak & mix sisa blok aman di video (min ~8 detik per part) untuk memaksimalkan durasi!
      */
     private fun buildSingleSuperHookClip(
         segments: List<TranscriptSegment>,
@@ -675,99 +677,104 @@ class AutoClipProcessor(
         val chosenRaw = if (rawClips.length() > 0) rawClips.optJSONObject(0) else null
         val rawParts = chosenRaw?.optJSONArray("parts")
         val ranges = mutableListOf<TimeRange>()
+        val usedSids = mutableSetOf<Int>()
         var totalDur = 0.0
         var firstSid = -1
+        val minPartDurationSec = 7.0
+        val maxSingleClipDurationSec = 150.0
 
-        fun appendSafeSegmentRange(sId: Int, eId: Int) {
+        fun appendSafeRangeAllowRandomOrder(sId: Int, eId: Int, enforceMinDur: Boolean) {
             var curSt: Double? = null
             var curEn: Double? = null
             var curStartSid = -1
+            val curBatchSids = mutableListOf<Int>()
+
+            fun flushCur() {
+                if (curSt != null && curEn != null) {
+                    val dur = curEn!! - curSt!!
+                    val threshold = if (enforceMinDur) minPartDurationSec else 1.5
+                    if (dur >= threshold) {
+                        ranges.add(TimeRange(curSt!!, curEn!!))
+                        usedSids.addAll(curBatchSids)
+                        totalDur += dur
+                        if (firstSid < 0) firstSid = curStartSid
+                    }
+                }
+                curSt = null
+                curEn = null
+                curStartSid = -1
+                curBatchSids.clear()
+            }
+
             for (sid in sId..eId) {
                 val seg = byId[sid] ?: continue
-                if (sid in blockedSegmentIds) {
-                    if (curSt != null && curEn != null) {
-                        val safeEn = (curEn - PRICE_SAFETY_MARGIN_SEC).coerceAtLeast(curSt)
-                        if (safeEn > curSt + 0.8) {
-                            ranges.add(TimeRange(curSt, safeEn))
-                            totalDur += (safeEn - curSt)
-                            if (firstSid < 0) firstSid = curStartSid
-                        }
-                    }
-                    curSt = null
-                    curEn = null
-                    curStartSid = -1
+                if (sid in blockedSegmentIds || sid in usedSids) {
+                    flushCur()
                     continue
                 }
-                val prevBlocked = (sid - 1) in blockedSegmentIds
-                val segStart = if (prevBlocked) (seg.start + PRICE_SAFETY_MARGIN_SEC).coerceAtMost(seg.end) else seg.start
-                if (seg.end <= segStart + 0.3) continue
-
                 if (curSt == null) {
-                    curSt = segStart
+                    curSt = seg.start
                     curEn = seg.end
                     curStartSid = sid
                 } else {
                     curEn = seg.end
                 }
+                curBatchSids.add(sid)
             }
-            if (curSt != null && curEn != null) {
-                val nextBlocked = (eId + 1) in blockedSegmentIds
-                val safeEn = if (nextBlocked) (curEn - PRICE_SAFETY_MARGIN_SEC).coerceAtLeast(curSt) else curEn
-                if (safeEn > curSt + 0.8) {
-                    ranges.add(TimeRange(curSt, safeEn))
-                    totalDur += (safeEn - curSt)
-                    if (firstSid < 0) firstSid = curStartSid
-                }
-            }
+            flushCur()
         }
 
+        // 1. Ambil part-part yang dipilih Qwen (Hook utama di part 1, lalu part tambahan boleh acak urutannya!)
         if (rawParts != null && rawParts.length() > 0) {
-            var lastEndSid = 0
             for (i in 0 until rawParts.length()) {
                 val p = rawParts.optJSONObject(i) ?: continue
-                val sId = p.optInt("start_segment", -1).coerceIn(minId, maxId).coerceAtLeast(lastEndSid + 1)
+                val sId = p.optInt("start_segment", -1).coerceIn(minId, maxId)
                 val eId = p.optInt("end_segment", sId).coerceIn(sId, maxId)
-                if (sId <= maxId) {
-                    appendSafeSegmentRange(sId, eId)
-                    lastEndSid = eId
-                }
-                if (totalDur >= MAX_CLIP_SEC) break
+                // Part pertama (hook utama) selalu diterima walau agak singkat; part berikutnya minimal 7 detik
+                appendSafeRangeAllowRandomOrder(sId, eId, enforceMinDur = (i > 0))
+                if (totalDur >= maxSingleClipDurationSec) break
             }
         }
 
-        // Jika total durasi dari parts Qwen masih terlalu pendek (< 25 detik), tambah segmen aman berikutnya
-        if (totalDur < 25.0 && segments.isNotEmpty()) {
-            val lastTime = ranges.lastOrNull()?.end ?: 0.0
+        // 2. Mix & tambahkan blok-blok bersih lain di seluruh video yang belum terpakai (minimal 8 detik per blok agar tidak patah-patah)
+        if (totalDur < maxSingleClipDurationSec && segments.isNotEmpty()) {
+            var blockStartSid = -1
+            var blockEndSid = -1
+            var blockDur = 0.0
+
+            fun tryCommitBlock() {
+                if (blockStartSid > 0 && blockDur >= 8.0 && totalDur < maxSingleClipDurationSec) {
+                    appendSafeRangeAllowRandomOrder(blockStartSid, blockEndSid, enforceMinDur = true)
+                }
+                blockStartSid = -1
+                blockEndSid = -1
+                blockDur = 0.0
+            }
+
             for (seg in segments) {
-                if (seg.id in blockedSegmentIds) continue
-                if (seg.start >= lastTime && totalDur < 40.0) {
-                    val prevBlocked = (seg.id - 1) in blockedSegmentIds
-                    val nextBlocked = (seg.id + 1) in blockedSegmentIds
-                    val sSt = if (prevBlocked) (seg.start + PRICE_SAFETY_MARGIN_SEC).coerceAtMost(seg.end) else seg.start
-                    val sEn = if (nextBlocked) (seg.end - PRICE_SAFETY_MARGIN_SEC).coerceAtLeast(sSt) else seg.end
-                    if (sEn <= sSt + 0.5) continue
-
-                    if (firstSid < 0) firstSid = seg.id
-                    if (ranges.isNotEmpty() && !prevBlocked && (sSt - ranges.last().end) <= 1.2) {
-                        val prev = ranges.removeAt(ranges.lastIndex)
-                        totalDur -= (prev.end - prev.start)
-                        ranges.add(TimeRange(prev.start, sEn))
-                        totalDur += (sEn - prev.start)
-                    } else {
-                        ranges.add(TimeRange(sSt, sEn))
-                        totalDur += (sEn - sSt)
-                    }
+                if (seg.id in blockedSegmentIds || seg.id in usedSids) {
+                    tryCommitBlock()
+                    continue
+                }
+                if (blockStartSid < 0) {
+                    blockStartSid = seg.id
+                    blockEndSid = seg.id
+                    blockDur = (seg.end - seg.start).coerceAtLeast(0.0)
+                } else {
+                    blockEndSid = seg.id
+                    blockDur += (seg.end - seg.start).coerceAtLeast(0.0)
                 }
             }
+            tryCommitBlock()
         }
 
+        // 3. Fallback jika video sangat pendek (< 8 detik)
         if (ranges.isEmpty()) {
             val cleanSegs = segments.filter { it.id !in blockedSegmentIds }
             require(cleanSegs.isNotEmpty()) {
-                "Seluruh segmen video mengandung penyebutan harga/kata terlarang."
+                "Seluruh segmen video mengandung penyebutan angka harga."
             }
             for (seg in cleanSegs) {
-                if (totalDur >= 45.0) break
                 if (firstSid < 0) firstSid = seg.id
                 if (ranges.isNotEmpty() && (seg.start - ranges.last().end) <= 1.2) {
                     val prev = ranges.removeAt(ranges.lastIndex)
@@ -796,7 +803,7 @@ class AutoClipProcessor(
                     "$slugTag #racuntiktok #ootdwanita #outfitwanita #fyp"
         }
 
-        listener.onLog("  [SINGLE MODE] 1 Klip Super Hook (${ranges.size} part aman, total ${String.format(Locale.US, "%.1f", totalDur)}d)")
+        listener.onLog("  [SINGLE MODE] 1 Klip Super Hook (${ranges.size} part mix, total ${String.format(Locale.US, "%.1f", totalDur)}d)")
         return listOf(
             ValidatedClip(
                 title = titleClean,

@@ -42,6 +42,9 @@ class SettingsRepository(context: Context) {
         private const val KEY_VIDEO_FPS = "setting_video_fps"
         private const val KEY_VIDEO_CAS_PCT = "setting_video_cas_pct"
         private const val KEY_VIDEO_UNSHARP_PCT = "setting_video_unsharp_pct"
+        private const val KEY_VIDEO_VIBRANCE_PCT = "setting_video_vibrance_pct"
+        private const val KEY_VIDEO_CONTRAST_PCT = "setting_video_contrast_pct"
+        private const val KEY_VIDEO_DENOISE_PCT = "setting_video_denoise_pct"
 
         private const val KEY_COUNTDOWN_SEC = "setting_countdown_sec"
         private const val KEY_COUNTDOWN_IS_CUSTOM = "setting_countdown_is_custom"
@@ -187,6 +190,18 @@ class SettingsRepository(context: Context) {
     var videoUnsharpPercent: Int
         get() = prefs.getInt(KEY_VIDEO_UNSHARP_PCT, 0)
         set(value) = prefs.edit().putInt(KEY_VIDEO_UNSHARP_PCT, value.coerceIn(0, 100)).apply()
+
+    var videoVibrancePercent: Int
+        get() = prefs.getInt(KEY_VIDEO_VIBRANCE_PCT, 0)
+        set(value) = prefs.edit().putInt(KEY_VIDEO_VIBRANCE_PCT, value.coerceIn(0, 100)).apply()
+
+    var videoContrastPercent: Int
+        get() = prefs.getInt(KEY_VIDEO_CONTRAST_PCT, 0)
+        set(value) = prefs.edit().putInt(KEY_VIDEO_CONTRAST_PCT, value.coerceIn(0, 100)).apply()
+
+    var videoDenoisePercent: Int
+        get() = prefs.getInt(KEY_VIDEO_DENOISE_PCT, 0)
+        set(value) = prefs.edit().putInt(KEY_VIDEO_DENOISE_PCT, value.coerceIn(0, 100)).apply()
 
     // Countdown: 0 = Off, 3, 5, 10, atau custom
     var countdownSeconds: Int

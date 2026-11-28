@@ -25,6 +25,9 @@ class GlScreenCropper(
     cropH: Int,
     casPercent: Int = 0,
     unsharpPercent: Int = 0,
+    vibrancePercent: Int = 0,
+    contrastPercent: Int = 0,
+    denoisePercent: Int = 0,
     private val encoderSurface: Surface
 ) : SurfaceTexture.OnFrameAvailableListener {
 
@@ -47,6 +50,9 @@ class GlScreenCropper(
     private var uTexelSizeLoc: Int = 0
     private var uCasStrengthLoc: Int = 0
     private var uUnsharpAmountLoc: Int = 0
+    private var uVibranceStrengthLoc: Int = 0
+    private var uContrastStrengthLoc: Int = 0
+    private var uDenoiseStrengthLoc: Int = 0
 
     private val stMatrix = FloatArray(16)
     private lateinit var vertexBuffer: FloatBuffer
@@ -64,8 +70,14 @@ class GlScreenCropper(
     // Normalized filter strengths:
     // casStrength: 0.0 .. 1.0 (di mana 90% = cas=0.9 seperti di FFmpeg)
     // unsharpAmount: 0.0 .. 2.0 (di mana 60% = 1.2 seperti unsharp=5:5:1.2 di FFmpeg)
+    // vibranceStrength: 0.0 .. 1.0 (smart saturation boost untuk warna pucat, menjaga skin tone)
+    // contrastStrength: 0.0 .. 0.45 (S-curve clarity & contrast boost)
+    // denoiseStrength: 0.0 .. 1.0 (edge-preserving bilateral surface denoise & deband)
     private val casStrength: Float = (casPercent.coerceIn(0, 100) / 100f)
     private val unsharpAmount: Float = (unsharpPercent.coerceIn(0, 100) / 100f) * 2.0f
+    private val vibranceStrength: Float = (vibrancePercent.coerceIn(0, 100) / 100f) * 0.9f
+    private val contrastStrength: Float = (contrastPercent.coerceIn(0, 100) / 100f) * 0.40f
+    private val denoiseStrength: Float = (denoisePercent.coerceIn(0, 100) / 100f)
 
     private val repaintRunnable = object : Runnable {
         override fun run() {
@@ -130,7 +142,12 @@ class GlScreenCropper(
             }
         """.trimIndent()
 
-        // Real-Time GPU Fragment Shader: AMD FidelityFX CAS (Contrast Adaptive Sharpening) + Unsharp Mask
+        // Real-Time GPU Fragment Shader:
+        // 1. Bilateral Surface Denoise & Deband (hqdn3d / deband equivalent)
+        // 2. AMD FidelityFX CAS (Contrast Adaptive Sharpening)
+        // 3. Unsharp Mask (3x3 Gaussian detail boost)
+        // 4. EQ / Curves S-Curve Contrast & Micro-Clarity
+        // 5. Smart Vibrance (mengangkat saturasi warna kain tanpa merusak skin tone)
         val fragmentShaderCode = """
             #extension GL_OES_EGL_image_external : require
             precision highp float;
@@ -139,6 +156,9 @@ class GlScreenCropper(
             uniform vec2 uTexelSize;
             uniform float uCasStrength;
             uniform float uUnsharpAmount;
+            uniform float uVibranceStrength;
+            uniform float uContrastStrength;
+            uniform float uDenoiseStrength;
 
             float getLuma(vec3 rgb) {
                 return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -146,65 +166,94 @@ class GlScreenCropper(
 
             void main() {
                 vec3 c = texture2D(sTexture, vTexCoord).rgb;
-                if (uCasStrength <= 0.001 && uUnsharpAmount <= 0.001) {
-                    gl_FragColor = vec4(c, 1.0);
-                    return;
-                }
-
-                // 4-tetangga Cross (Atas, Bawah, Kiri, Kanan)
-                vec3 n = texture2D(sTexture, vTexCoord + vec2(0.0, -uTexelSize.y)).rgb;
-                vec3 s = texture2D(sTexture, vTexCoord + vec2(0.0,  uTexelSize.y)).rgb;
-                vec3 w = texture2D(sTexture, vTexCoord + vec2(-uTexelSize.x, 0.0)).rgb;
-                vec3 e = texture2D(sTexture, vTexCoord + vec2( uTexelSize.x, 0.0)).rgb;
-
-                // 4-tetangga Diagonal untuk akurasi kontras lokal & Gaussian kernel
-                vec3 nw = texture2D(sTexture, vTexCoord + vec2(-uTexelSize.x, -uTexelSize.y)).rgb;
-                vec3 ne = texture2D(sTexture, vTexCoord + vec2( uTexelSize.x, -uTexelSize.y)).rgb;
-                vec3 sw = texture2D(sTexture, vTexCoord + vec2(-uTexelSize.x,  uTexelSize.y)).rgb;
-                vec3 se = texture2D(sTexture, vTexCoord + vec2( uTexelSize.x,  uTexelSize.y)).rgb;
+                bool needSpatial = (uCasStrength > 0.001 || uUnsharpAmount > 0.001 || uDenoiseStrength > 0.001);
 
                 vec3 result = c;
 
-                // 1. AMD FidelityFX Contrast Adaptive Sharpening (CAS)
-                if (uCasStrength > 0.001) {
-                    float lC = getLuma(c);
-                    float lN = getLuma(n);
-                    float lS = getLuma(s);
-                    float lW = getLuma(w);
-                    float lE = getLuma(e);
-                    float lNW = getLuma(nw);
-                    float lNE = getLuma(ne);
-                    float lSW = getLuma(sw);
-                    float lSE = getLuma(se);
+                if (needSpatial) {
+                    vec3 n  = texture2D(sTexture, vTexCoord + vec2(0.0, -uTexelSize.y)).rgb;
+                    vec3 s  = texture2D(sTexture, vTexCoord + vec2(0.0,  uTexelSize.y)).rgb;
+                    vec3 w  = texture2D(sTexture, vTexCoord + vec2(-uTexelSize.x, 0.0)).rgb;
+                    vec3 e  = texture2D(sTexture, vTexCoord + vec2( uTexelSize.x, 0.0)).rgb;
+                    vec3 nw = texture2D(sTexture, vTexCoord + vec2(-uTexelSize.x, -uTexelSize.y)).rgb;
+                    vec3 ne = texture2D(sTexture, vTexCoord + vec2( uTexelSize.x, -uTexelSize.y)).rgb;
+                    vec3 sw = texture2D(sTexture, vTexCoord + vec2(-uTexelSize.x,  uTexelSize.y)).rgb;
+                    vec3 se = texture2D(sTexture, vTexCoord + vec2( uTexelSize.x,  uTexelSize.y)).rgb;
 
-                    // Soft min & max luma di sekitar piksel
-                    float minL = min(lC, min(min(lN, lS), min(lW, lE)));
-                    minL += min(minL, min(min(lNW, lNE), min(lSW, lSE)));
+                    // 1. Edge-Preserving Bilateral Smooth Denoise / Deband (menghaluskan grain di area rata, menjaga tepi tetap tajam)
+                    if (uDenoiseStrength > 0.001) {
+                        float thresh = mix(0.02, 0.14, uDenoiseStrength);
+                        float wN  = clamp(1.0 - length(n  - c) / thresh, 0.0, 1.0);
+                        float wS  = clamp(1.0 - length(s  - c) / thresh, 0.0, 1.0);
+                        float wW  = clamp(1.0 - length(w  - c) / thresh, 0.0, 1.0);
+                        float wE  = clamp(1.0 - length(e  - c) / thresh, 0.0, 1.0);
+                        float wNW = clamp(1.0 - length(nw - c) / thresh, 0.0, 1.0) * 0.7;
+                        float wNE = clamp(1.0 - length(ne - c) / thresh, 0.0, 1.0) * 0.7;
+                        float wSW = clamp(1.0 - length(sw - c) / thresh, 0.0, 1.0) * 0.7;
+                        float wSE = clamp(1.0 - length(se - c) / thresh, 0.0, 1.0) * 0.7;
 
-                    float maxL = max(lC, max(max(lN, lS), max(lW, lE)));
-                    maxL += max(maxL, max(max(lNW, lNE), max(lSW, lSE)));
+                        float sumW = 1.0 + (wN + wS + wW + wE + wNW + wNE + wSW + wSE) * uDenoiseStrength;
+                        vec3 denoised = (
+                            c +
+                            (n * wN + s * wS + w * wW + e * wE + nw * wNW + ne * wNE + sw * wSW + se * wSE) * uDenoiseStrength
+                        ) / sumW;
+                        result = denoised;
+                    }
 
-                    // Hitung bobot adaptif berdasarkan kontras lokal (mencegah halo/ringing di tepi kontras tinggi)
-                    float amp = clamp(min(minL, 2.0 - maxL) / max(maxL, 0.0001), 0.0, 1.0);
-                    amp = sqrt(amp);
+                    // 2. AMD FidelityFX Contrast Adaptive Sharpening (CAS)
+                    if (uCasStrength > 0.001) {
+                        float lC  = getLuma(result);
+                        float lN  = getLuma(n);
+                        float lS  = getLuma(s);
+                        float lW  = getLuma(w);
+                        float lE  = getLuma(e);
+                        float lNW = getLuma(nw);
+                        float lNE = getLuma(ne);
+                        float lSW = getLuma(sw);
+                        float lSE = getLuma(se);
 
-                    // Peak weight sesuai spesifikasi CAS: mix(8.0, 5.0, casStrength)
-                    float peak = -1.0 / mix(8.0, 5.0, uCasStrength);
-                    float wght = amp * peak;
-                    float rcpWeight = 1.0 / (1.0 + 4.0 * wght);
+                        float minL = min(lC, min(min(lN, lS), min(lW, lE)));
+                        minL += min(minL, min(min(lNW, lNE), min(lSW, lSE)));
 
-                    result = clamp((c + (n + s + w + e) * wght) * rcpWeight, 0.0, 1.0);
+                        float maxL = max(lC, max(max(lN, lS), max(lW, lE)));
+                        maxL += max(maxL, max(max(lNW, lNE), max(lSW, lSE)));
+
+                        float amp = clamp(min(minL, 2.0 - maxL) / max(maxL, 0.0001), 0.0, 1.0);
+                        amp = sqrt(amp);
+
+                        float peak = -1.0 / mix(8.0, 5.0, uCasStrength);
+                        float wght = amp * peak;
+                        float rcpWeight = 1.0 / (1.0 + 4.0 * wght);
+
+                        result = clamp((result + (n + s + w + e) * wght) * rcpWeight, 0.0, 1.0);
+                    }
+
+                    // 3. Unsharp Mask (Gaussian 3x3 high-frequency detail boost)
+                    if (uUnsharpAmount > 0.001) {
+                        vec3 blur = (
+                            result * 4.0 +
+                            (n + s + w + e) * 2.0 +
+                            (nw + ne + sw + se)
+                        ) / 16.0;
+                        vec3 detail = result - blur;
+                        result = clamp(result + detail * uUnsharpAmount, 0.0, 1.0);
+                    }
                 }
 
-                // 2. Unsharp Mask (Gaussian 3x3 high-frequency boost seperti FFmpeg unsharp)
-                if (uUnsharpAmount > 0.001) {
-                    vec3 blur = (
-                        result * 4.0 +
-                        (n + s + w + e) * 2.0 +
-                        (nw + ne + sw + se)
-                    ) / 16.0;
-                    vec3 detail = result - blur;
-                    result = clamp(result + detail * uUnsharpAmount, 0.0, 1.0);
+                // 4. EQ / Curves S-Curve Contrast & Clarity Boost
+                if (uContrastStrength > 0.001) {
+                    vec3 sCurve = result * result * (3.0 - 2.0 * result);
+                    result = clamp(mix(result, sCurve, uContrastStrength), 0.0, 1.0);
+                }
+
+                // 5. Smart Vibrance (Menaikkan saturasi warna kain yang kusam tanpa membuat warna kulit gosong)
+                if (uVibranceStrength > 0.001) {
+                    float luma = getLuma(result);
+                    float maxC = max(result.r, max(result.g, result.b));
+                    float minC = min(result.r, min(result.g, result.b));
+                    float sat = maxC - minC;
+                    float amt = (1.0 - sat) * uVibranceStrength;
+                    result = clamp(mix(vec3(luma), result, 1.0 + amt), 0.0, 1.0);
                 }
 
                 gl_FragColor = vec4(result, 1.0);
@@ -225,6 +274,9 @@ class GlScreenCropper(
         uTexelSizeLoc = GLES20.glGetUniformLocation(programHandle, "uTexelSize")
         uCasStrengthLoc = GLES20.glGetUniformLocation(programHandle, "uCasStrength")
         uUnsharpAmountLoc = GLES20.glGetUniformLocation(programHandle, "uUnsharpAmount")
+        uVibranceStrengthLoc = GLES20.glGetUniformLocation(programHandle, "uVibranceStrength")
+        uContrastStrengthLoc = GLES20.glGetUniformLocation(programHandle, "uContrastStrength")
+        uDenoiseStrengthLoc = GLES20.glGetUniformLocation(programHandle, "uDenoiseStrength")
 
         val vertices = floatArrayOf(
             -1f, -1f,
@@ -306,6 +358,9 @@ class GlScreenCropper(
         )
         GLES20.glUniform1f(uCasStrengthLoc, casStrength)
         GLES20.glUniform1f(uUnsharpAmountLoc, unsharpAmount)
+        GLES20.glUniform1f(uVibranceStrengthLoc, vibranceStrength)
+        GLES20.glUniform1f(uContrastStrengthLoc, contrastStrength)
+        GLES20.glUniform1f(uDenoiseStrengthLoc, denoiseStrength)
 
         GLES20.glEnableVertexAttribArray(aPositionLoc)
         GLES20.glVertexAttribPointer(aPositionLoc, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer)

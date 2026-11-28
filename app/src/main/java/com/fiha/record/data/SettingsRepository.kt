@@ -23,6 +23,12 @@ enum class AppThemeMode(val label: String) {
     DARK("Gelap")
 }
 
+enum class AutoClipCutMode(val label: String, val desc: String) {
+    INSTANT_COPY("Instan (Stream Copy)", "1 detik • Tanpa encode ulang, potong di keyframe terdekat"),
+    SMART_KEYFRAME("Smart Keyframe", "1 detik • Geser titik potong ke jeda kalimat terdekat"),
+    PRECISION_REENCODE("Presisi (Encode Ulang)", "3-6 detik • Hardware GPU re-encode presisi milidetik")
+}
+
 class SettingsRepository(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -55,6 +61,8 @@ class SettingsRepository(context: Context) {
 
         // AutoClip (Spesial)
         private const val KEY_AUTOCLIP_ENABLED = "setting_autoclip_enabled"
+        private const val KEY_AUTOCLIP_SINGLE_MODE = "setting_autoclip_single_mode"
+        private const val KEY_AUTOCLIP_CUT_MODE = "setting_autoclip_cut_mode"
         private const val KEY_AUTOCLIP_API_KEYS = "setting_autoclip_api_keys"
         private const val KEY_AUTOCLIP_QWEN_MODEL = "setting_autoclip_qwen_model"
         private const val KEY_AUTOCLIP_SLSR_ENABLED = "setting_autoclip_slsr_enabled"
@@ -74,6 +82,17 @@ class SettingsRepository(context: Context) {
     var isAutoClipEnabled: Boolean
         get() = prefs.getBoolean(KEY_AUTOCLIP_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_AUTOCLIP_ENABLED, value).apply()
+
+    var isAutoClipSingleModeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTOCLIP_SINGLE_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTOCLIP_SINGLE_MODE, value).apply()
+
+    var autoClipCutMode: AutoClipCutMode
+        get() {
+            val raw = prefs.getString(KEY_AUTOCLIP_CUT_MODE, AutoClipCutMode.INSTANT_COPY.name)
+            return AutoClipCutMode.entries.find { it.name == raw } ?: AutoClipCutMode.INSTANT_COPY
+        }
+        set(value) = prefs.edit().putString(KEY_AUTOCLIP_CUT_MODE, value.name).apply()
 
     var autoClipQwenModel: String
         get() = prefs.getString(KEY_AUTOCLIP_QWEN_MODEL, DEFAULT_QWEN_MODEL) ?: DEFAULT_QWEN_MODEL

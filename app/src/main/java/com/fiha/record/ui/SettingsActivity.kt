@@ -170,6 +170,8 @@ fun SettingsScreen(
 
     // States AutoClip (Spesial)
     var autoClipEnabled by remember { mutableStateOf(repo.isAutoClipEnabled) }
+    var autoClipSingleMode by remember { mutableStateOf(repo.isAutoClipSingleModeEnabled) }
+    var autoClipCutMode by remember { mutableStateOf(repo.autoClipCutMode) }
     var autoClipKeys by remember { mutableStateOf(repo.getGroqApiKeys()) }
     var autoClipQwenModel by remember { mutableStateOf(repo.autoClipQwenModel) }
     var autoClipSlsr by remember { mutableStateOf(repo.isAutoClipSlsrEnabled) }
@@ -596,6 +598,104 @@ fun SettingsScreen(
                     exit = shrinkVertically() + fadeOut()
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        // Sub-item 0: Mode Tunggal (Super Hook Tanpa Filter) & Pilihan Mode Pemotongan
+                        Android16GroupCard(position = GroupItemPosition.MIDDLE) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Android16TonalIcon(Icons.Outlined.Bolt)
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Mode tunggal (Super Hook)",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (autoClipSingleMode) {
+                                            "Aktif • Output 1 klip hook terbaik, bebas multi-cut & tanpa filter kata"
+                                        } else {
+                                            "Nonaktif • Mode standar (2 klip + filter kata terlarang)"
+                                        },
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = autoClipSingleMode,
+                                    onCheckedChange = {
+                                        autoClipSingleMode = it
+                                        repo.isAutoClipSingleModeEnabled = it
+                                    }
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Text(
+                                text = "Metode pemotongan video",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                AutoClipCutMode.entries.forEach { mode ->
+                                    val selected = autoClipCutMode == mode
+                                    val bg by animateColorAsState(
+                                        targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer
+                                        else MaterialTheme.colorScheme.background.copy(alpha = 0.55f),
+                                        label = "cutModeBg"
+                                    )
+                                    val fg by animateColorAsState(
+                                        targetValue = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        label = "cutModeFg"
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(bg)
+                                            .clickable {
+                                                autoClipCutMode = mode
+                                                repo.autoClipCutMode = mode
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = selected,
+                                            onClick = {
+                                                autoClipCutMode = mode
+                                                repo.autoClipCutMode = mode
+                                            },
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = mode.label,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = fg
+                                            )
+                                            Text(
+                                                text = mode.desc,
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Sub-item 1: Multi API Key Groq
                         Android16GroupCard(
                             position = GroupItemPosition.MIDDLE,

@@ -15,6 +15,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import com.fiha.record.data.AutoClipCutMode
 import com.fiha.record.data.SettingsRepository
 import org.json.JSONArray
 import org.json.JSONObject
@@ -128,7 +129,11 @@ class AutoClipProcessor(
         require(apiKeys.isNotEmpty()) {
             "API Key Groq belum diisi di Pengaturan -> Spesial -> AutoClip"
         }
-        listener.onLog("[INFO] API Slot: ${apiKeys.size} key | Mode: Keyframe Stream Copy (-c copy)")
+        val isSingleSuperHook = settingsRepo.isAutoClipSingleModeEnabled
+        val cutMode = settingsRepo.autoClipCutMode
+        val modeLabel = if (isSingleSuperHook) "Mode Tunggal (Super Hook • Tanpa Filter)" else "Mode Standar (Multi-Klip + Filter Kata)"
+        listener.onLog("[INFO] $modeLabel")
+        listener.onLog("[INFO] API Slot: ${apiKeys.size} key | Pemotongan: ${cutMode.label}")
 
         val workDir = File(context.cacheDir, "autoclip_work_${System.currentTimeMillis()}").apply { mkdirs() }
         try {
@@ -152,7 +157,7 @@ class AutoClipProcessor(
             val segments = transcribeWithGroqWhisper(apiKeys, audioFile, listener)
             listener.onLog("[2/5] Groq Whisper    [██████████] 100% OK (${segments.size} segmen kalimat)")
             for (seg in segments.take(6)) {
-                val bad = hasForbiddenWords(seg.text)
+                val bad = if (isSingleSuperHook) null else hasForbiddenWords(seg.text)
                 val tag = if (bad != null) " [TERLARANG:$bad]" else ""
                 listener.onLog(String.format(Locale.US, "   #%02d [%.1f-%.1fs]%s %s", seg.id, seg.start, seg.end, tag, seg.text))
             }
@@ -164,29 +169,51 @@ class AutoClipProcessor(
             listener.onStepProgress(3, 5, "3/5 Qwen AI", "Memilih hook & menulis caption...")
             listener.onLog("")
             listener.onLog("[3/5] Groq Qwen AI    [████░░░░░░] Merancang hook & caption (${settingsRepo.autoClipQwenModel})...")
-            val clips = selectClipsWithGroqQwen(apiKeys, segments, totalDur, listener)
+            val clips = selectClipsWithGroqQwen(apiKeys, segments, totalDur, isSingleSuperHook, listener)
             listener.onLog("[3/5] Groq Qwen AI    [██████████] 100% OK (${clips.size} klip terpilih)")
             for ((idx, c) in clips.withIndex()) {
                 val cutsInfo = c.ranges.joinToString(" + ") {
                     String.format(Locale.US, "%.1f-%.1fs", it.start, it.end)
                 }
-                listener.onLog("   -> Klip ${idx + 1} (${c.duration}s | $cutsInfo)")
+                listener.onLog("   -> Klip ${idx + 1} (${c.duration}s | ${c.ranges.size} part: $cutsInfo)")
                 listener.onLog("      Judul: ${c.title}")
                 listener.onLog("      Hook : \"${c.hook.take(60)}...\"")
             }
 
-            // STEP 4: Potong & Merge Klip (-c copy Keyframe Sync)
+            // STEP 4: Potong & Merge Klip sesuai Mode Pemotongan pilihan
             listener.onLog("")
             val cutFiles = mutableListOf<Pair<File, ValidatedClip>>()
             for ((idx, clip) in clips.withIndex()) {
                 val clipNum = idx + 1
-                listener.onStepProgress(4, 5, "4/5 Potong ($clipNum/${clips.size})", "Memotong klip $clipNum/${clips.size}...")
-                listener.onLog("[4/5] Potong (-c copy) [██████░░░░] Memotong Klip $clipNum/${clips.size}...")
+                listener.onStepProgress(4, 5, "4/5 Potong ($clipNum/${clips.size})", "Memotong klip $clipNum/${clips.size} (${cutMode.label})...")
+                listener.onLog("[4/5] Potong Video    [██████░░░░] Memotong Klip $clipNum/${clips.size} (${cutMode.label})...")
                 val cutMp4 = File(workDir, "cut_$clipNum.mp4")
-                cutAndMergeClipNative(sourceVideo, clip.ranges, cutMp4, workDir, clipNum)
+
+                val adjustedRanges = if (cutMode == AutoClipCutMode.SMART_KEYFRAME) {
+                    snapRangesToNearestSegmentPause(clip.ranges, segments)
+                } else {
+                    clip.ranges
+                }
+
+                if (cutMode == AutoClipCutMode.PRECISION_REENCODE) {
+                    try {
+                        HardwareExactVideoCutter.cutAndMergeExact(
+                            sourceVideo = sourceVideo,
+                            ranges = adjustedRanges,
+                            outMp4 = cutMp4,
+                            targetBitrateMbps = settingsRepo.videoBitrateMbps,
+                            targetFps = settingsRepo.videoFps
+                        )
+                    } catch (reErr: Throwable) {
+                        listener.onLog("  [WARN] Hardware re-encode fallback ke Stream Copy: ${reErr.message}")
+                        cutAndMergeClipNative(sourceVideo, adjustedRanges, cutMp4, workDir, clipNum)
+                    }
+                } else {
+                    cutAndMergeClipNative(sourceVideo, adjustedRanges, cutMp4, workDir, clipNum)
+                }
                 cutFiles.add(Pair(cutMp4, clip))
             }
-            listener.onLog("[4/5] Potong (-c copy) [██████████] 100% (${cutFiles.size} klip siap)")
+            listener.onLog("[4/5] Potong Video    [██████████] 100% (${cutFiles.size} klip siap)")
 
             // STEP 5: Injeksi SLSR & Simpan ke Galeri + Copy Caption ke Gboard
             listener.onLog("")
@@ -442,6 +469,7 @@ class AutoClipProcessor(
         apiKeys: List<String>,
         segments: List<TranscriptSegment>,
         videoDur: Double,
+        isSingleSuperHook: Boolean,
         listener: ProgressListener
     ): List<ValidatedClip> {
         val preferredModel = settingsRepo.autoClipQwenModel.ifBlank { SettingsRepository.DEFAULT_QWEN_MODEL }
@@ -453,30 +481,46 @@ class AutoClipProcessor(
         ).distinct()
 
         val transcriptTxt = segments.joinToString("\n") { s ->
-            val bad = hasForbiddenWords(s.text)
+            val bad = if (isSingleSuperHook) null else hasForbiddenWords(s.text)
             val tag = if (bad != null) " [TERLARANG:$bad]" else ""
             String.format(Locale.US, "[%d] [%.2f-%.2f]%s %s", s.id, s.start, s.end, tag, s.text)
         }
 
-        val prompt = buildString {
-            append("Kamu adalah Asisten Copywriter TikTok Affiliate khusus Fashion Wanita (gaya Racun TikTok) & editor video ahli retensi.\n")
-            append("Dari transkrip video berdurasi ~${videoDur.roundToInt()} detik di bawah ini, pilih 4 KANDIDAT TITIK HOOK TERBAIK untuk dipotong menjadi blok video berdurasi 35 hingga 50 detik (urutkan dari yang hook-nya paling kuat).\n\n")
-            append("ATURAN WAJIB:\n")
-            append("1. POTONGAN UTUH MULUS: Setiap kandidat klip harus berupa 1 RENTANG SEGMEN BERURUTAN dimulai tepat dari kalimat HOOK TERKUAT agar orang berhenti scroll.\n")
-            append("2. JUDUL HOOK (title): Buat 2-4 kata singkat yang menggambarkan inti hook klip tersebut (tanpa tanda baca, untuk nama file).\n")
-            append("3. CAPTION & HASHTAG (caption): Gunakan FORMAT STANDAR ini:\n")
-            append("   [Nama/Judul Produk Spesifik]! [Highlight Utama / Spesifikasi Bahan seperti Rayon Premium/Viscose Rajut/Twill/Cupro/Katun & Detail Desain Unik], [Karakter Look seperti Casual Chic/Elegant/Retro/Classy/Flowy], Nyaman Dipakai [Konteks Pemakaian / OOTD] ✨ Langsung cek keranjang kuning ya!\n")
-            append("   [Baris baru berisi maksimal 5 hashtag]\n")
-            append("   BATASAN WAJIB CAPTION & HASHTAG:\n")
-            append("   - DILARANG menggunakan kata 'Rekomendasi' atau kata pembuka basa-basi di awal caption. Langsung mulai dengan Nama/Judul Produk!\n")
-            append("   - Total hashtag MAKSIMAL 5 buah tanpa spasi, WAJIB ada 1 hashtag spesifik nama/tipe pakaian (misal #onesetrayon, #blousewanita) serta wajib ada #racuntiktok dan #ootdwanita.\n")
-            append("   - LARANGAN KERAS DI CAPTION: Dilarang menyebut kata 'link', 'tautan', 'bio', 'stok tinggal...', 'stok terbatas', 'barang ready', 'ready stock', 'PO/pre-order', harga/nominal, diskon, promo, cashback, voucher, atau lokasi pengiriman.\n")
-            append("4. DURASI: Total durasi tiap klip di kisaran ${MIN_CLIP_SEC.roundToInt()} hingga ${MAX_CLIP_SEC.roundToInt()} detik.\n")
-            append("5. LARANGAN MUTLAK VIDEO: JANGAN PERNAH memilih segmen yang ditandai [TERLARANG] atau yang menyebut: harga/nominal rupiah, diskon, promo, cashback, voucher, sale, atau lokasi/kota asal pengiriman.\n")
-            append("6. Pastikan 2 kandidat teratas tidak menggunakan nomor segmen yang sama.\n\n")
-            append("Kembalikan HANYA JSON valid dengan format berikut:\n")
-            append("{\"clips\":[{\"title\":\"Blouse Rayon Twill Adem\",\"hook_quote\":\"kalimat hook\",\"caption\":\"Blouse Rayon Twill Premium! Bahan super adem, jatuh, dan anti kusut dengan detail kerah lipat manis, tampilan Casual Chic dan Flowy, Nyaman Dipakai ngantor maupun hangout OOTD ✨ Langsung cek keranjang kuning ya!\\n#blouserayon #atasanwanita #racuntiktok #ootdwanita #fyp\",\"parts\":[{\"start_segment\":2,\"end_segment\":12}]}]}\n\n")
-            append("TRANSKRIP:\n$transcriptTxt")
+        val prompt = if (isSingleSuperHook) {
+            buildString {
+                append("Kamu adalah Editor Video TikTok Viral & Copywriter ahli retensi tinggi.\n")
+                append("Dari transkrip video berdurasi ~${videoDur.roundToInt()} detik di bawah ini, rancang HANYA 1 KLIP KOMPILASI SUPER HOOK TERBAIK (total durasi gabungan 35 hingga 50 detik).\n\n")
+                append("ATURAN MODE TUNGGAL (SUPER HOOK - TANPA FILTER KATA):\n")
+                append("1. FOKUS UTAMA ADALAH HOOK PALING MELEDAK: Pilih 1 bagian awal (part pertama) yang kalimatnya paling bikin orang penasaran / berhenti scroll.\n")
+                append("2. BEBAS POTONG-SAMBUNG (MULTI-PART): Kamu BISA menggabungkan 1 hingga 3 rentang segmen (`parts`) terbaik dari bagian mana pun di video untuk membuang jeda yang membosankan/bertele-tele dan langsung menyambung ke bagian review/demo paling menarik (urutan waktu segmen harus maju).\n")
+                append("3. TANPA FILTER KATA: Tidak ada larangan kata apa pun di video ini. Semua segmen bebas dipilih selama hook dan isinya sangat kuat.\n")
+                append("4. JUDUL HOOK (title): Buat 2-4 kata singkat yang menggambarkan inti hook klip tersebut (tanpa tanda baca, untuk nama file).\n")
+                append("5. CAPTION & HASHTAG (caption): Buat caption TikTok Affiliate yang menarik + baris baru berisi 5 hashtag relevan (termasuk #racuntiktok #ootdwanita #fyp).\n\n")
+                append("Kembalikan HANYA JSON valid dengan format berikut:\n")
+                append("{\"clips\":[{\"title\":\"Blouse Rayon Super Adem\",\"hook_quote\":\"kalimat hook pembuka\",\"caption\":\"Blouse Rayon Twill Premium! Bahan super adem, jatuh, dan nyaman dipakai harian maupun OOTD ✨ Langsung cek keranjang kuning ya!\\n#blouserayon #atasanwanita #racuntiktok #ootdwanita #fyp\",\"parts\":[{\"start_segment\":3,\"end_segment\":6},{\"start_segment\":10,\"end_segment\":16}]}]}\n\n")
+                append("TRANSKRIP:\n$transcriptTxt")
+            }
+        } else {
+            buildString {
+                append("Kamu adalah Asisten Copywriter TikTok Affiliate khusus Fashion Wanita (gaya Racun TikTok) & editor video ahli retensi.\n")
+                append("Dari transkrip video berdurasi ~${videoDur.roundToInt()} detik di bawah ini, pilih 4 KANDIDAT TITIK HOOK TERBAIK untuk dipotong menjadi blok video berdurasi 35 hingga 50 detik (urutkan dari yang hook-nya paling kuat).\n\n")
+                append("ATURAN WAJIB:\n")
+                append("1. POTONGAN UTUH MULUS: Setiap kandidat klip harus berupa 1 RENTANG SEGMEN BERURUTAN dimulai tepat dari kalimat HOOK TERKUAT agar orang berhenti scroll.\n")
+                append("2. JUDUL HOOK (title): Buat 2-4 kata singkat yang menggambarkan inti hook klip tersebut (tanpa tanda baca, untuk nama file).\n")
+                append("3. CAPTION & HASHTAG (caption): Gunakan FORMAT STANDAR ini:\n")
+                append("   [Nama/Judul Produk Spesifik]! [Highlight Utama / Spesifikasi Bahan seperti Rayon Premium/Viscose Rajut/Twill/Cupro/Katun & Detail Desain Unik], [Karakter Look seperti Casual Chic/Elegant/Retro/Classy/Flowy], Nyaman Dipakai [Konteks Pemakaian / OOTD] ✨ Langsung cek keranjang kuning ya!\n")
+                append("   [Baris baru berisi maksimal 5 hashtag]\n")
+                append("   BATASAN WAJIB CAPTION & HASHTAG:\n")
+                append("   - DILARANG menggunakan kata 'Rekomendasi' atau kata pembuka basa-basi di awal caption. Langsung mulai dengan Nama/Judul Produk!\n")
+                append("   - Total hashtag MAKSIMAL 5 buah tanpa spasi, WAJIB ada 1 hashtag spesifik nama/tipe pakaian (misal #onesetrayon, #blousewanita) serta wajib ada #racuntiktok dan #ootdwanita.\n")
+                append("   - LARANGAN KERAS DI CAPTION: Dilarang menyebut kata 'link', 'tautan', 'bio', 'stok tinggal...', 'stok terbatas', 'barang ready', 'ready stock', 'PO/pre-order', harga/nominal, diskon, promo, cashback, voucher, atau lokasi pengiriman.\n")
+                append("4. DURASI: Total durasi tiap klip di kisaran ${MIN_CLIP_SEC.roundToInt()} hingga ${MAX_CLIP_SEC.roundToInt()} detik.\n")
+                append("5. LARANGAN MUTLAK VIDEO: JANGAN PERNAH memilih segmen yang ditandai [TERLARANG] atau yang menyebut: harga/nominal rupiah, diskon, promo, cashback, voucher, sale, atau lokasi/kota asal pengiriman.\n")
+                append("6. Pastikan 2 kandidat teratas tidak menggunakan nomor segmen yang sama.\n\n")
+                append("Kembalikan HANYA JSON valid dengan format berikut:\n")
+                append("{\"clips\":[{\"title\":\"Blouse Rayon Twill Adem\",\"hook_quote\":\"kalimat hook\",\"caption\":\"Blouse Rayon Twill Premium! Bahan super adem, jatuh, dan anti kusut dengan detail kerah lipat manis, tampilan Casual Chic dan Flowy, Nyaman Dipakai ngantor maupun hangout OOTD ✨ Langsung cek keranjang kuning ya!\\n#blouserayon #atasanwanita #racuntiktok #ootdwanita #fyp\",\"parts\":[{\"start_segment\":2,\"end_segment\":12}]}]}\n\n")
+                append("TRANSKRIP:\n$transcriptTxt")
+            }
         }
 
         var rawClipsJson = JSONArray()
@@ -543,7 +587,138 @@ class AutoClipProcessor(
             }
         }
 
+        if (isSingleSuperHook) {
+            return buildSingleSuperHookClip(segments, rawClipsJson, listener)
+        }
         return buildValidatedClipsFromSegments(segments, rawClipsJson, listener)
+    }
+
+    /**
+     * Mode Tunggal (Super Hook):
+     * - Output HANYA 1 Klip.
+     * - Tanpa filter kata terlarang.
+     * - Mendukung multi-part (potong-gabung beberapa bagian hook & highlight terbaik dari Qwen).
+     */
+    private fun buildSingleSuperHookClip(
+        segments: List<TranscriptSegment>,
+        rawClips: JSONArray,
+        listener: ProgressListener
+    ): List<ValidatedClip> {
+        val byId = segments.associateBy { it.id }
+        val minId = byId.keys.minOrNull() ?: 1
+        val maxId = byId.keys.maxOrNull() ?: 1
+
+        val chosenRaw = if (rawClips.length() > 0) rawClips.optJSONObject(0) else null
+        val rawParts = chosenRaw?.optJSONArray("parts")
+        val ranges = mutableListOf<TimeRange>()
+        var totalDur = 0.0
+        var firstSid = minId
+
+        if (rawParts != null && rawParts.length() > 0) {
+            var lastEndSec = -1.0
+            for (i in 0 until rawParts.length()) {
+                val p = rawParts.optJSONObject(i) ?: continue
+                val sId = p.optInt("start_segment", -1).coerceIn(minId, maxId)
+                val eId = p.optInt("end_segment", sId).coerceIn(sId, maxId)
+                if (i == 0) firstSid = sId
+
+                val stSeg = byId[sId] ?: continue
+                val enSeg = byId[eId] ?: stSeg
+                val stSec = stSeg.start.coerceAtLeast(if (lastEndSec >= 0.0) lastEndSec else 0.0)
+                val enSec = enSeg.end
+
+                if (enSec > stSec + 1.0) {
+                    if (ranges.isNotEmpty() && (stSec - ranges.last().end) <= 1.2) {
+                        // Gabungkan jika jarak antar part sangat dekat (<= 1.2 detik)
+                        val prev = ranges.removeAt(ranges.lastIndex)
+                        totalDur -= (prev.end - prev.start)
+                        val merged = TimeRange(prev.start, enSec)
+                        ranges.add(merged)
+                        totalDur += (merged.end - merged.start)
+                    } else {
+                        ranges.add(TimeRange(stSec, enSec))
+                        totalDur += (enSec - stSec)
+                    }
+                    lastEndSec = enSec
+                }
+                if (totalDur >= MAX_CLIP_SEC) break
+            }
+        }
+
+        // Jika total durasi dari parts Qwen masih terlalu pendek (< 25 detik) dan video cukup panjang,
+        // tambahkan segmen lanjutan secara otomatis sampai ~38-45 detik
+        if (totalDur < 25.0 && segments.isNotEmpty()) {
+            val lastTime = ranges.lastOrNull()?.end ?: byId[firstSid]?.start ?: 0.0
+            for (seg in segments) {
+                if (seg.start >= lastTime && totalDur < 40.0) {
+                    if (ranges.isEmpty()) {
+                        ranges.add(TimeRange(seg.start, seg.end))
+                        totalDur += (seg.end - seg.start)
+                    } else {
+                        val prev = ranges.removeAt(ranges.lastIndex)
+                        totalDur -= (prev.end - prev.start)
+                        val expandedEnd = seg.end
+                        ranges.add(TimeRange(prev.start, expandedEnd))
+                        totalDur += (expandedEnd - prev.start)
+                    }
+                }
+            }
+        }
+
+        if (ranges.isEmpty() && segments.isNotEmpty()) {
+            val st = segments.first().start
+            val en = segments.last().end.coerceAtMost(st + 45.0).coerceAtLeast(st + 1.0)
+            ranges.add(TimeRange(st, en))
+            totalDur = en - st
+        }
+
+        val firstSegTxt = byId[firstSid]?.text?.trim() ?: segments.first().text.trim()
+        val fallbackTitle = firstSegTxt.split(Regex("\\s+")).take(4).joinToString(" ").ifBlank { "Super Hook Clip" }
+        val titleClean = chosenRaw?.optString("title", "")?.trim()?.ifBlank { fallbackTitle } ?: fallbackTitle
+        val hookQ = chosenRaw?.optString("hook_quote", "")?.trim()?.ifBlank { firstSegTxt } ?: firstSegTxt
+        var rawCap = chosenRaw?.optString("caption", "")?.trim() ?: ""
+
+        if (rawCap.isBlank()) {
+            var slugTag = "#" + titleClean.lowercase().replace(Regex("[^a-z0-9]"), "")
+            if (slugTag.length < 4) slugTag = "#fashionwanita"
+            rawCap = "$titleClean! Bahan adem, jatuh, dan nyaman dipakai seharian dengan tampilan Casual Chic dan Flowy, " +
+                    "Nyaman Dipakai harian maupun OOTD ✨ Langsung cek keranjang kuning ya!\n" +
+                    "$slugTag #racuntiktok #ootdwanita #outfitwanita #fyp"
+        }
+
+        listener.onLog("  [SINGLE MODE] 1 Klip Super Hook (${ranges.size} part gabungan, total ${String.format(Locale.US, "%.1f", totalDur)}d)")
+        return listOf(
+            ValidatedClip(
+                title = titleClean,
+                hook = hookQ,
+                caption = rawCap,
+                duration = (totalDur * 100.0).roundToInt() / 100.0,
+                ranges = ranges
+            )
+        )
+    }
+
+    /**
+     * Smart Keyframe Pause Snapper:
+     * Menggeser sedikit titik mulai/akhir ke jeda antar-kalimat Whisper terdekat
+     * agar pemotongan lebih natural di jeda napas.
+     */
+    private fun snapRangesToNearestSegmentPause(
+        ranges: List<TimeRange>,
+        segments: List<TranscriptSegment>
+    ): List<TimeRange> {
+        if (segments.isEmpty()) return ranges
+        return ranges.map { r ->
+            val nearestStartSeg = segments.minByOrNull { kotlin.math.abs(it.start - r.start) }
+            val nearestEndSeg = segments.minByOrNull { kotlin.math.abs(it.end - r.end) }
+            val snappedStart = if (nearestStartSeg != null && kotlin.math.abs(nearestStartSeg.start - r.start) <= 0.8) {
+                (nearestStartSeg.start - 0.08).coerceAtLeast(0.0)
+            } else r.start
+            val snappedEnd = if (nearestEndSeg != null && kotlin.math.abs(nearestEndSeg.end - r.end) <= 0.8) {
+                (nearestEndSeg.end + 0.08).coerceAtLeast(snappedStart + 1.0)
+            } else r.end
+            TimeRange(snappedStart, snappedEnd)
+        }
     }
 
     private data class CandidateBlock(

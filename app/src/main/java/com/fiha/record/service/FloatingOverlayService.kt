@@ -963,9 +963,9 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
     private fun buildNotification(content: String): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("FihaRecord")
+            .setContentTitle("FihaRecord Studio")
             .setContentText(content)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(com.fiha.record.R.drawable.ic_stat_fiharecord)
             .setOngoing(true)
             .build()
     }

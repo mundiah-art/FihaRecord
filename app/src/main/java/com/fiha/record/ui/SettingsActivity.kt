@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -59,27 +60,27 @@ class SettingsActivity : ComponentActivity() {
 
             val colorScheme = if (useDark) {
                 darkColorScheme(
-                    primary = Color(0xFF63A4FF),
-                    secondary = Color(0xFF9C7CF4),
-                    tertiary = Color(0xFF4DD0E1),
-                    background = Color(0xFF0E1117),
-                    surface = Color(0xFF171C26),
-                    surfaceVariant = Color(0xFF212836),
-                    onBackground = Color(0xFFF0F4F8),
-                    onSurface = Color(0xFFF0F4F8),
-                    onSurfaceVariant = Color(0xFF9BA5B7)
+                    primary = Color(0xFF38BDF8),
+                    secondary = Color(0xFFA855F7),
+                    tertiary = Color(0xFFF43F5E),
+                    background = Color(0xFF090C14),
+                    surface = Color(0xFF121723),
+                    surfaceVariant = Color(0xFF1C2334),
+                    onBackground = Color(0xFFF1F5F9),
+                    onSurface = Color(0xFFF1F5F9),
+                    onSurfaceVariant = Color(0xFF94A3B8)
                 )
             } else {
                 lightColorScheme(
-                    primary = Color(0xFF1976D2),
-                    secondary = Color(0xFF6750A4),
-                    tertiary = Color(0xFF00838F),
-                    background = Color(0xFFF5F7FB),
+                    primary = Color(0xFF2563EB),
+                    secondary = Color(0xFF7C3AED),
+                    tertiary = Color(0xFFE11D48),
+                    background = Color(0xFFF4F6FB),
                     surface = Color(0xFFFFFFFF),
-                    surfaceVariant = Color(0xFFEEF2F9),
-                    onBackground = Color(0xFF12161F),
-                    onSurface = Color(0xFF12161F),
-                    onSurfaceVariant = Color(0xFF5A6578)
+                    surfaceVariant = Color(0xFFE8EEF7),
+                    onBackground = Color(0xFF0F172A),
+                    onSurface = Color(0xFF0F172A),
+                    onSurfaceVariant = Color(0xFF64748B)
                 )
             }
 
@@ -164,36 +165,74 @@ fun SettingsScreen(
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        // Custom Studio Brand Badge (matching new Adaptive Icon)
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(38.dp)
+                                .shadow(6.dp, RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     Brush.linearGradient(
                                         listOf(
-                                            MaterialTheme.colorScheme.primary,
-                                            MaterialTheme.colorScheme.secondary
+                                            Color(0xFF1E1B4B),
+                                            Color(0xFF3B0764),
+                                            Color(0xFF0F172A)
                                         )
                                     )
+                                )
+                                .border(
+                                    width = 1.2.dp,
+                                    brush = Brush.linearGradient(
+                                        listOf(Color(0xFF38BDF8), Color(0xFFA855F7), Color(0xFFF43F5E))
+                                    ),
+                                    shape = RoundedCornerShape(12.dp)
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Videocam,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(Color(0xFFFF5E7E), Color(0xFFE11D48))
+                                            )
+                                        )
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "FihaRecord",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = "STUDIO",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.8.sp,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             Text(
-                                text = "FihaRecord",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Pengaturan Perekam Layar",
+                                text = "Screen Cropper • AI AutoClip • SLSR",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -223,6 +262,83 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            // ==================== HERO STATUS DASHBOARD BANNER ====================
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(8.dp, RoundedCornerShape(22.dp))
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f),
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)
+                            )
+                        ),
+                        shape = RoundedCornerShape(22.dp)
+                    ),
+                shape = RoundedCornerShape(22.dp),
+                color = Color.Transparent
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
+                                    MaterialTheme.colorScheme.surface
+                                )
+                            )
+                        )
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Konfigurasi Aktif",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "${videoRes.label.substringBefore(" ")} • ${videoMbps}Mbps • ${videoFps}FPS",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Audio: ${audioMode.label}  |  AutoClip: ${if (autoClipEnabled) "ON (${autoClipKeys.size} Key)" else "OFF"}",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primary,
+                                        MaterialTheme.colorScheme.secondary
+                                    )
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (autoClipEnabled) Icons.Outlined.AutoAwesome else Icons.Outlined.Videocam,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
             // ==================== KATEGORI 1: VIDEO ====================
             SettingsCategoryCard(title = "Video") {
                 // - Pengaturan Audio
@@ -1248,20 +1364,45 @@ fun SettingsCategoryCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = title.uppercase(),
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.1.sp,
-            color = MaterialTheme.colorScheme.primary,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(start = 6.dp)
-        )
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(13.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.secondary
+                            )
+                        )
+                    )
+            )
+            Spacer(modifier = Modifier.width(7.dp))
+            Text(
+                text = title.uppercase(),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.2.sp,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
         Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(22.dp)
+                ),
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp,
-            shadowElevation = 2.dp
+            tonalElevation = 3.dp,
+            shadowElevation = 4.dp
         ) {
             Column(
                 modifier = Modifier

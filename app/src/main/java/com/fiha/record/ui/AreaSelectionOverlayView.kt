@@ -1,5 +1,6 @@
 package com.fiha.record.ui
 
+import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +20,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -27,27 +29,61 @@ import androidx.compose.ui.unit.sp
 import com.fiha.record.model.AspectRatioOption
 import kotlin.math.roundToInt
 
+private const val AREA_PREFS_NAME = "fiha_record_prefs"
+private const val KEY_AREA_RATIO = "area_ratio"
+private const val KEY_AREA_WIDTH = "area_width"
+private const val KEY_AREA_HEIGHT = "area_height"
+private const val KEY_AREA_OFFSET_X = "area_offset_x"
+private const val KEY_AREA_OFFSET_Y = "area_offset_y"
+
 @Composable
 fun AreaSelectionOverlayView(
     onDismiss: () -> Unit,
     onStartRecordingArea: (x: Int, y: Int, width: Int, height: Int) -> Unit
 ) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences(AREA_PREFS_NAME, Context.MODE_PRIVATE) }
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
 
     val screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
 
-    var boxWidthPx by remember { mutableStateOf(screenWidthPx) }
-    var selectedRatio by remember { mutableStateOf(AspectRatioOption.RATIO_9_16) }
+    val defaultHeightPx = (screenWidthPx / (9f / 16f)).coerceAtMost(screenHeightPx)
+    val defaultOffsetY = ((screenHeightPx - defaultHeightPx) / 2f).coerceAtLeast(0f)
+
+    var selectedRatio by remember {
+        val savedRatioName = prefs.getString(KEY_AREA_RATIO, AspectRatioOption.RATIO_9_16.name)
+        val initialRatio = AspectRatioOption.entries.find { it.name == savedRatioName } ?: AspectRatioOption.RATIO_9_16
+        mutableStateOf(initialRatio)
+    }
+    var boxWidthPx by remember {
+        val savedW = prefs.getFloat(KEY_AREA_WIDTH, screenWidthPx)
+        mutableStateOf(savedW.coerceIn(150f, screenWidthPx))
+    }
     var boxHeightPx by remember {
-        mutableStateOf(
-            (screenWidthPx / (9f / 16f)).coerceAtMost(screenHeightPx)
-        )
+        val savedH = prefs.getFloat(KEY_AREA_HEIGHT, defaultHeightPx)
+        mutableStateOf(savedH.coerceIn(150f, screenHeightPx))
     }
 
-    var offsetX by remember { mutableStateOf(0f) }
-    var offsetY by remember { mutableStateOf(((screenHeightPx - boxHeightPx) / 2f).coerceAtLeast(0f)) }
+    var offsetX by remember {
+        val savedX = prefs.getFloat(KEY_AREA_OFFSET_X, 0f)
+        mutableStateOf(savedX.coerceIn(0f, (screenWidthPx - boxWidthPx).coerceAtLeast(0f)))
+    }
+    var offsetY by remember {
+        val savedY = prefs.getFloat(KEY_AREA_OFFSET_Y, defaultOffsetY)
+        mutableStateOf(savedY.coerceIn(0f, (screenHeightPx - boxHeightPx).coerceAtLeast(0f)))
+    }
+
+    fun saveAreaState() {
+        prefs.edit()
+            .putString(KEY_AREA_RATIO, selectedRatio.name)
+            .putFloat(KEY_AREA_WIDTH, boxWidthPx)
+            .putFloat(KEY_AREA_HEIGHT, boxHeightPx)
+            .putFloat(KEY_AREA_OFFSET_X, offsetX)
+            .putFloat(KEY_AREA_OFFSET_Y, offsetY)
+            .apply()
+    }
 
     // Menyimpan koordinat fisik layar (termasuk offset status bar) agar crop 100% akurat
     var actualScreenPos by remember { mutableStateOf(Offset.Zero) }
@@ -69,6 +105,7 @@ fun AreaSelectionOverlayView(
 
         offsetX = offsetX.coerceIn(0f, (screenWidthPx - boxWidthPx).coerceAtLeast(0f))
         offsetY = offsetY.coerceIn(0f, (screenHeightPx - boxHeightPx).coerceAtLeast(0f))
+        saveAreaState()
     }
 
     fun applyRatio(ratio: AspectRatioOption) {
@@ -106,11 +143,15 @@ fun AreaSelectionOverlayView(
                 .background(Color.Transparent)
                 // Gesture drag di tengah kotak untuk menggeser posisi
                 .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        offsetX = (offsetX + dragAmount.x).coerceIn(0f, (screenWidthPx - boxWidthPx).coerceAtLeast(0f))
-                        offsetY = (offsetY + dragAmount.y).coerceIn(0f, (screenHeightPx - boxHeightPx).coerceAtLeast(0f))
-                    }
+                    detectDragGestures(
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            offsetX = (offsetX + dragAmount.x).coerceIn(0f, (screenWidthPx - boxWidthPx).coerceAtLeast(0f))
+                            offsetY = (offsetY + dragAmount.y).coerceIn(0f, (screenHeightPx - boxHeightPx).coerceAtLeast(0f))
+                        },
+                        onDragEnd = { saveAreaState() },
+                        onDragCancel = { saveAreaState() }
+                    )
                 }
         ) {
             // Garis Kisi Bantu (2 Vertikal & 2 Horizontal)
@@ -252,7 +293,13 @@ fun AreaSelectionOverlayView(
                         )
                     }
 
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                    IconButton(
+                        onClick = {
+                            saveAreaState()
+                            onDismiss()
+                        },
+                        modifier = Modifier.size(30.dp)
+                    ) {
                         Icon(Icons.Default.Close, contentDescription = "Tutup", tint = Color.White)
                     }
                 }
@@ -261,6 +308,7 @@ fun AreaSelectionOverlayView(
 
                 Button(
                     onClick = {
+                        saveAreaState()
                         val finalX = if (actualSizePx.width > 0) actualScreenPos.x.roundToInt() else offsetX.roundToInt()
                         val finalY = if (actualSizePx.height > 0) actualScreenPos.y.roundToInt() else offsetY.roundToInt()
                         val finalW = if (actualSizePx.width > 0) actualSizePx.width else boxWidthPx.roundToInt()

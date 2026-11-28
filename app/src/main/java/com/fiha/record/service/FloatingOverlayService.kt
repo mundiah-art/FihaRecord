@@ -53,6 +53,19 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         const val EXTRA_RESULT_DATA = "EXTRA_RESULT_DATA"
         private const val CHANNEL_ID = "fiha_record_service_channel"
         private const val NOTIFICATION_ID = 1001
+
+        private const val PREFS_NAME = "fiha_record_prefs"
+        private const val KEY_BUBBLE_X = "bubble_x"
+        private const val KEY_BUBBLE_Y = "bubble_y"
+        private const val KEY_BUBBLE_EDGE = "bubble_edge"
+    }
+
+    private fun saveBubblePosition(x: Int, y: Int, edge: BubbleEdge) {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_BUBBLE_X, x)
+            .putInt(KEY_BUBBLE_Y, y)
+            .putString(KEY_BUBBLE_EDGE, edge.name)
+            .apply()
     }
 
     private val lifecycleRegistry = LifecycleRegistry(this)
@@ -220,6 +233,9 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             }
         }
 
+        // Simpan posisi dan tepi terakhir secara permanen
+        saveBubblePosition(targetX, targetY, edge)
+
         snapAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 200
             interpolator = DecelerateInterpolator()
@@ -241,6 +257,22 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         val metrics = DisplayMetrics()
         windowManager.defaultDisplay.getRealMetrics(metrics)
 
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val bubbleSize = dpToPx(36f)
+        val margin = dpToPx(6f)
+        val bottomMargin = dpToPx(36f)
+
+        val defaultX = margin
+        val defaultY = metrics.heightPixels / 3
+
+        val savedX = prefs.getInt(KEY_BUBBLE_X, defaultX)
+            .coerceIn(0, (metrics.widthPixels - bubbleSize).coerceAtLeast(1))
+        val savedY = prefs.getInt(KEY_BUBBLE_Y, defaultY)
+            .coerceIn(0, (metrics.heightPixels - bubbleSize - bottomMargin).coerceAtLeast(1))
+        val savedEdgeName = prefs.getString(KEY_BUBBLE_EDGE, null)
+        val restoredEdge = BubbleEdge.entries.find { it.name == savedEdgeName }
+            ?: detectEdge(savedX, savedY, metrics.widthPixels, metrics.heightPixels)
+
         mainBubbleParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -249,11 +281,11 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dpToPx(6f)
-            y = metrics.heightPixels / 3
+            x = savedX
+            y = savedY
         }
 
-        currentEdge = BubbleEdge.LEFT
+        currentEdge = restoredEdge
 
         mainBubbleView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@FloatingOverlayService)
@@ -632,6 +664,9 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
     override fun onDestroy() {
         snapAnimator?.cancel()
+        if (mainBubbleView != null && ::mainBubbleParams.isInitialized) {
+            saveBubblePosition(mainBubbleParams.x, mainBubbleParams.y, currentEdge)
+        }
         stopCapture()
         hideMenuPopupWindow()
         mainBubbleView?.let {

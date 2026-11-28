@@ -1,9 +1,15 @@
 package com.fiha.record.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -16,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,7 +32,7 @@ enum class BubbleEdge {
 }
 
 /**
- * Komponen khusus HANYA untuk Bulatan Utama / Timer.
+ * Komponen khusus HANYA untuk Bulatan Utama / Timer / Kapsul AutoClip.
  * Dipasang di WindowManager independen sehingga ukurannya tetap dan 100% mustahil bergeser/melompat!
  */
 @Composable
@@ -37,6 +44,7 @@ fun MainBubbleWindowView(
     recordingDurationSeconds: Long,
     currentEdge: BubbleEdge,
     onToggleExpand: () -> Unit,
+    onToggleTerminalLog: () -> Unit,
     onStopRecording: () -> Unit,
     onDrag: (Float, Float) -> Unit,
     onDragEnd: () -> Unit
@@ -50,8 +58,8 @@ fun MainBubbleWindowView(
     if (isProcessingAutoClip) {
         Surface(
             modifier = Modifier
-                .height(32.dp)
-                .shadow(6.dp, RoundedCornerShape(16.dp))
+                .height(34.dp)
+                .shadow(6.dp, RoundedCornerShape(17.dp))
                 .pointerInput(Unit) {
                     detectDragGestures(
                         onDrag = { change, dragAmount ->
@@ -61,8 +69,9 @@ fun MainBubbleWindowView(
                         onDragEnd = { onDragEnd() },
                         onDragCancel = { onDragEnd() }
                     )
-                },
-            shape = RoundedCornerShape(16.dp),
+                }
+                .clickable { onToggleTerminalLog() },
+            shape = RoundedCornerShape(17.dp),
             color = Color(0xEE6750A4),
             tonalElevation = 6.dp
         ) {
@@ -82,6 +91,22 @@ fun MainBubbleWindowView(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                 )
+                // Tombol kecil di ujung kapsul untuk tetap bisa membuka menu floating biasa
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x33FFFFFF))
+                        .clickable { onToggleExpand() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Menu",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
         }
     } else if (countdownRemaining > 0) {
@@ -222,13 +247,14 @@ fun MainBubbleWindowView(
 }
 
 /**
- * Komponen khusus HANYA untuk Menu Expand.
+ * Komponen khusus HANYA untuk Menu Expand (4 ikon: Crop Area, Terminal Log, Settings, Close).
  * Dipasang di WindowManager terpisah yang muncul di samping bulatan utama.
  */
 @Composable
 fun ExpandedMenuWindowView(
     currentEdge: BubbleEdge,
     onToggleAreaSelect: () -> Unit,
+    onToggleTerminalLog: () -> Unit,
     onOpenSettings: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -250,6 +276,15 @@ fun ExpandedMenuWindowView(
                 modifier = Modifier.size(30.dp)
             ) {
                 Icon(Icons.Default.Crop, contentDescription = "Pilih Area", modifier = Modifier.size(16.dp))
+            }
+
+            SmallFloatingActionButton(
+                onClick = onToggleTerminalLog,
+                containerColor = Color(0xFF00897B),
+                contentColor = Color.White,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(Icons.Default.Terminal, contentDescription = "Log Terminal", modifier = Modifier.size(16.dp))
             }
 
             SmallFloatingActionButton(
@@ -289,6 +324,15 @@ fun ExpandedMenuWindowView(
             }
 
             SmallFloatingActionButton(
+                onClick = onToggleTerminalLog,
+                containerColor = Color(0xFF00897B),
+                contentColor = Color.White,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(Icons.Default.Terminal, contentDescription = "Log Terminal", modifier = Modifier.size(16.dp))
+            }
+
+            SmallFloatingActionButton(
                 onClick = onOpenSettings,
                 containerColor = Color(0xFF1976D2),
                 contentColor = Color.White,
@@ -304,6 +348,146 @@ fun ExpandedMenuWindowView(
                 modifier = Modifier.size(30.dp)
             ) {
                 Icon(Icons.Default.Close, contentDescription = "Tutup", modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Jendela Floating Terminal Log Console (seperti Termux mini) yang bisa digeser, di-clear, dan di-minimize.
+ */
+@Composable
+fun FloatingTerminalLogWindowView(
+    logs: List<String>,
+    isRunning: Boolean,
+    statusText: String,
+    onMinimize: () -> Unit,
+    onClear: () -> Unit,
+    onDrag: (Float, Float) -> Unit
+) {
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(logs.size) {
+        if (logs.isNotEmpty()) {
+            listState.animateScrollToItem(logs.lastIndex)
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .width(330.dp)
+            .height(250.dp)
+            .shadow(12.dp, RoundedCornerShape(14.dp))
+            .border(1.dp, Color(0xFF30363D), RoundedCornerShape(14.dp)),
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xF20D1117)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Header Bar ala Terminal (bisa di-drag untuk menggeser jendela terminal)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF161B22))
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            onDrag(dragAmount.x, dragAmount.y)
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // 3 titik lampu ala terminal macOS/Linux
+                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(Color(0xFFFF5F56)))
+                Spacer(modifier = Modifier.width(5.dp))
+                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(Color(0xFFFFBD2E)))
+                Spacer(modifier = Modifier.width(5.dp))
+                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(Color(0xFF27C93F)))
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Text(
+                    text = if (isRunning) "autoclip@fiha:~ ($statusText)" else "autoclip@fiha:~ (idle)",
+                    color = Color(0xFFC9D1D9),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+
+                // Tombol Clear Log
+                IconButton(
+                    onClick = onClear,
+                    modifier = Modifier.size(22.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteSweep,
+                        contentDescription = "Bersihkan Log",
+                        tint = Color(0xFF8B949E),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
+
+                // Tombol Minimize
+                IconButton(
+                    onClick = onMinimize,
+                    modifier = Modifier.size(22.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Remove,
+                        contentDescription = "Minimize",
+                        tint = Color(0xFF58A6FF),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(color = Color(0xFF30363D), thickness = 1.dp)
+
+            // Isi Console Terminal
+            if (logs.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "$ menunggu proses AutoClip selesai rekam...",
+                        color = Color(0xFF8B949E),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    itemsIndexed(logs) { _, line ->
+                        val lineColor = when {
+                            "[ERROR" in line || "[GAGAL" in line -> Color(0xFFFF7B72)
+                            "[WARN" in line || "[ROLLING" in line -> Color(0xFFD29922)
+                            "[OK]" in line || "100% OK" in line || "SELESAI" in line -> Color(0xFF3FB950)
+                            line.startsWith("[1/5]") || line.startsWith("[2/5]") ||
+                                    line.startsWith("[3/5]") || line.startsWith("[4/5]") ||
+                                    line.startsWith("[5/5]") -> Color(0xFF58A6FF)
+                            line.startsWith("===") -> Color(0xFFD2A8FF)
+                            else -> Color(0xFFC9D1D9)
+                        }
+                        Text(
+                            text = line,
+                            color = lineColor,
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
             }
         }
     }

@@ -19,10 +19,8 @@ import com.fiha.record.data.SettingsRepository
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
-import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -34,13 +32,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * 1:1 Native Kotlin Port of slsr_workflow.py (AutoClip Engine).
- * Alur kerja live setelah selesai rekam:
- * [1/5] Ekstrak Audio (.m4a stream copy instan)
- * [2/5] Transkripsi Groq Whisper (whisper-large-v3-turbo) dengan Multi-Key Rolling
- * [3/5] Seleksi Klip & Caption Groq Qwen AI + Filter Kata Terlarang + Smart Concat & Pair Optimization
- * [4/5] Pemotongan Keyframe Stream Copy (-c copy) tanpa re-encode
- * [5/5] Injeksi Byte-Level SLSR + Simpan ke Galeri + Salin Caption Berurutan ke Papan Klip Gboard
+ * 1:1 Native Kotlin Port of slsr_workflow.py (AutoClip Engine) dengan Live Terminal Logging.
  */
 class AutoClipProcessor(
     private val context: Context,
@@ -74,6 +66,7 @@ class AutoClipProcessor(
 
     interface ProgressListener {
         fun onStepProgress(step: Int, totalSteps: Int, label: String, detail: String)
+        fun onLog(line: String)
     }
 
     companion object {
@@ -125,40 +118,78 @@ class AutoClipProcessor(
     }
 
     fun processVideo(sourceVideo: File, listener: ProgressListener): AutoClipResult {
+        val startTimeMs = System.currentTimeMillis()
+        listener.onLog("================================================")
+        listener.onLog("   FIHARECORD AUTOCLIP + SLSR TERMINAL LOG")
+        listener.onLog("================================================")
+        listener.onLog("[FILE] ${sourceVideo.name} (${String.format(Locale.US, "%.2f", sourceVideo.length() / (1024.0 * 1024.0))} MB)")
+
         val apiKeys = settingsRepo.getGroqApiKeys()
         require(apiKeys.isNotEmpty()) {
             "API Key Groq belum diisi di Pengaturan -> Spesial -> AutoClip"
         }
+        listener.onLog("[INFO] API Slot: ${apiKeys.size} key | Mode: Keyframe Stream Copy (-c copy)")
 
         val workDir = File(context.cacheDir, "autoclip_work_${System.currentTimeMillis()}").apply { mkdirs() }
         try {
             val totalDur = getVideoDurationSeconds(sourceVideo)
             require(totalDur > 0.0) { "Durasi video tidak terbaca." }
+            listener.onLog("[INFO] Durasi Video Mentah: ${String.format(Locale.US, "%.1f", totalDur)} detik")
 
             // STEP 1: Ekstrak Audio Track (.m4a stream copy)
             listener.onStepProgress(1, 5, "1/5 Audio", "Mengekstrak track audio...")
+            listener.onLog("")
+            listener.onLog("[1/5] Ekstrak Audio   [██░░░░░░░░] Mengekstrak track AAC...")
             val audioFile = File(workDir, "audio.m4a")
             extractAudioTrackNative(sourceVideo, audioFile)
+            val audioKb = audioFile.length() / 1024
+            listener.onLog("[1/5] Ekstrak Audio   [██████████] 100% OK (${audioKb} KB)")
 
             // STEP 2: Groq Whisper Large V3 Turbo
             listener.onStepProgress(2, 5, "2/5 Whisper", "Transkripsi Groq Whisper Turbo...")
+            listener.onLog("")
+            listener.onLog("[2/5] Groq Whisper    [███░░░░░░░] Mengunggah & transkripsi (whisper-large-v3-turbo)...")
             val segments = transcribeWithGroqWhisper(apiKeys, audioFile, listener)
+            listener.onLog("[2/5] Groq Whisper    [██████████] 100% OK (${segments.size} segmen kalimat)")
+            for (seg in segments.take(6)) {
+                val bad = hasForbiddenWords(seg.text)
+                val tag = if (bad != null) " [TERLARANG:$bad]" else ""
+                listener.onLog(String.format(Locale.US, "   #%02d [%.1f-%.1fs]%s %s", seg.id, seg.start, seg.end, tag, seg.text))
+            }
+            if (segments.size > 6) {
+                listener.onLog("   ... (+${segments.size - 6} segmen lainnya)")
+            }
 
             // STEP 3: Groq Qwen AI Hook & Caption
             listener.onStepProgress(3, 5, "3/5 Qwen AI", "Memilih hook & menulis caption...")
+            listener.onLog("")
+            listener.onLog("[3/5] Groq Qwen AI    [████░░░░░░] Merancang hook & caption (${settingsRepo.autoClipQwenModel})...")
             val clips = selectClipsWithGroqQwen(apiKeys, segments, totalDur, listener)
+            listener.onLog("[3/5] Groq Qwen AI    [██████████] 100% OK (${clips.size} klip terpilih)")
+            for ((idx, c) in clips.withIndex()) {
+                val cutsInfo = c.ranges.joinToString(" + ") {
+                    String.format(Locale.US, "%.1f-%.1fs", it.start, it.end)
+                }
+                listener.onLog("   -> Klip ${idx + 1} (${c.duration}s | $cutsInfo)")
+                listener.onLog("      Judul: ${c.title}")
+                listener.onLog("      Hook : \"${c.hook.take(60)}...\"")
+            }
 
             // STEP 4: Potong & Merge Klip (-c copy Keyframe Sync)
+            listener.onLog("")
             val cutFiles = mutableListOf<Pair<File, ValidatedClip>>()
             for ((idx, clip) in clips.withIndex()) {
                 val clipNum = idx + 1
-                listener.onStepProgress(4, 5, "4/5 Potong", "Memotong klip $clipNum/${clips.size}...")
+                listener.onStepProgress(4, 5, "4/5 Potong ($clipNum/${clips.size})", "Memotong klip $clipNum/${clips.size}...")
+                listener.onLog("[4/5] Potong (-c copy) [██████░░░░] Memotong Klip $clipNum/${clips.size}...")
                 val cutMp4 = File(workDir, "cut_$clipNum.mp4")
                 cutAndMergeClipNative(sourceVideo, clip.ranges, cutMp4, workDir, clipNum)
                 cutFiles.add(Pair(cutMp4, clip))
             }
+            listener.onLog("[4/5] Potong (-c copy) [██████████] 100% (${cutFiles.size} klip siap)")
 
             // STEP 5: Injeksi SLSR & Simpan ke Galeri + Copy Caption ke Gboard
+            listener.onLog("")
             val savedUris = mutableListOf<Uri>()
             val savedNames = mutableListOf<String>()
             val useSlsr = settingsRepo.isAutoClipSlsrEnabled
@@ -169,14 +200,17 @@ class AutoClipProcessor(
                 listener.onStepProgress(
                     5,
                     5,
-                    if (useSlsr) "5/5 SLSR" else "5/5 Simpan",
-                    "Menyimpan klip $clipNum/${cutFiles.size}..."
+                    if (useSlsr) "5/5 SLSR ($clipNum/${cutFiles.size})" else "5/5 Simpan",
+                    "Injeksi SLSR & simpan klip $clipNum/${cutFiles.size}..."
                 )
 
                 val finalBytes = if (useSlsr) {
                     try {
-                        SlsrMp4Patcher.patchBytesSlsr(cutMp4.readBytes())
-                    } catch (_: Exception) {
+                        val patched = SlsrMp4Patcher.patchBytesSlsr(cutMp4.readBytes())
+                        listener.onLog("[5/5] Injeksi SLSR    [████████░░] Klip $clipNum: Patch byte-level SLSR sukses!")
+                        patched
+                    } catch (slsrErr: Throwable) {
+                        listener.onLog("[WARN] Klip $clipNum SLSR fallback ke normal: ${slsrErr.message}")
                         cutMp4.readBytes()
                     }
                 } else {
@@ -191,12 +225,21 @@ class AutoClipProcessor(
                 if (savedUri != null) {
                     savedUris.add(savedUri)
                     savedNames.add(outName)
+                    val mbSize = String.format(Locale.US, "%.2f", finalBytes.size / (1024.0 * 1024.0))
+                    listener.onLog("  [OK] Klip $clipNum: $outName ($mbSize MB)")
+                    listener.onLog("       Caption: ${clipMeta.caption.replace("\n", " | ")}")
                 }
             }
 
             if (settingsRepo.isAutoClipCopyCaptionEnabled) {
                 copyCaptionsSequentiallyToClipboard(clips)
+                listener.onLog("  [OK] ${clips.size} Caption tersalin berurutan ke Papan Klip Gboard!")
             }
+
+            val elapsedSec = String.format(Locale.US, "%.1f", (System.currentTimeMillis() - startTimeMs) / 1000.0)
+            listener.onLog("================================================")
+            listener.onLog("SELESAI | Klip Jadi: ${savedUris.size} | Waktu Proses: $elapsedSec detik")
+            listener.onLog("================================================")
 
             return AutoClipResult(
                 savedUris = savedUris,
@@ -228,7 +271,7 @@ class AutoClipProcessor(
                 }
             }
             require(audioTrackIdx >= 0 && audioFormat != null) {
-                "Video tidak memiliki track audio (Pastikan mode audio bukan Mute)."
+                "Video tidak memiliki track audio (Pastikan Pengaturan Audio bukan Mute)."
             }
 
             extractor.selectTrack(audioTrackIdx)
@@ -238,12 +281,17 @@ class AutoClipProcessor(
 
             val buf = ByteBuffer.allocate(256 * 1024)
             val info = MediaCodec.BufferInfo()
+            var lastPts = -1L
             while (true) {
                 val sampleSize = extractor.readSampleData(buf, 0)
                 if (sampleSize < 0) break
+                var pts = extractor.sampleTime.coerceAtLeast(0L)
+                if (pts <= lastPts) pts = lastPts + 1L
+                lastPts = pts
+
                 info.offset = 0
                 info.size = sampleSize
-                info.presentationTimeUs = extractor.sampleTime.coerceAtLeast(0L)
+                info.presentationTimeUs = pts
                 info.flags = extractor.sampleFlags
                 muxer.writeSampleData(dstTrack, buf, info)
                 extractor.advance()
@@ -263,8 +311,9 @@ class AutoClipProcessor(
      */
     private fun <T> executeWithRollingKeys(
         apiKeys: List<String>,
-        onKeySwitch: (fromSlot: Int, toSlot: Int) -> Unit,
-        block: (apiKey: String) -> T
+        listener: ProgressListener,
+        onKeySwitch: (fromSlot: Int, toSlot: Int, reason: String) -> Unit,
+        block: (apiKey: String, slotNum: Int) -> T
     ): T {
         val total = apiKeys.size
         val startIdx = settingsRepo.autoClipKeyIndex % total
@@ -273,24 +322,27 @@ class AutoClipProcessor(
         for (attempt in 0 until total) {
             val curIdx = (startIdx + attempt) % total
             val key = apiKeys[curIdx]
+            val slotNum = curIdx + 1
             try {
-                val result = block(key)
+                val result = block(key, slotNum)
                 settingsRepo.autoClipKeyIndex = curIdx
                 return result
             } catch (e: Exception) {
                 lastError = e
-                val msg = (e.message ?: "").lowercase()
+                val msg = (e.message ?: e.javaClass.simpleName)
+                val lower = msg.lowercase()
                 val isRollable = listOf(
                     "429", "rate_limit", "rate limit", "tokens per minute", "tpm",
                     "rpm", "quota", "401", "invalid_api_key", "organization_restricted",
-                    "500", "502", "503", "timeout", "connection", "http"
-                ).any { it in msg }
+                    "500", "502", "503", "timeout", "connection", "http", "400"
+                ).any { it in lower }
 
                 if (isRollable && (attempt + 1) < total) {
                     val nextIdx = (curIdx + 1) % total
-                    onKeySwitch(curIdx + 1, nextIdx + 1)
+                    onKeySwitch(slotNum, nextIdx + 1, msg.take(80))
                     continue
                 }
+                listener.onLog("  [ERROR Slot #$slotNum] $msg")
                 throw e
             }
         }
@@ -303,14 +355,17 @@ class AutoClipProcessor(
         listener: ProgressListener
     ): List<TranscriptSegment> {
         val audioBytes = audioFile.readBytes()
-        val boundary = "----FihaGroqBoundary${System.currentTimeMillis()}"
+        val boundary = "FihaGroqBoundary${System.currentTimeMillis()}"
 
         val responseJson = executeWithRollingKeys(
             apiKeys = apiKeys,
-            onKeySwitch = { from, to ->
-                listener.onStepProgress(2, 5, "2/5 Whisper", "Rolling Key #$from -> #$to...")
+            listener = listener,
+            onKeySwitch = { from, to, reason ->
+                listener.onLog("  [ROLLING KEY] Slot #$from error ($reason) -> pindah ke Slot #$to...")
+                listener.onStepProgress(2, 5, "2/5 Key #$to", "Rolling Key #$from -> #$to...")
             }
-        ) { apiKey ->
+        ) { apiKey, slotNum ->
+            listener.onLog("  -> Menggunakan API Key Slot #$slotNum (...${apiKey.takeLast(4)})")
             val url = URL("https://api.groq.com/openai/v1/audio/transcriptions")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -334,8 +389,8 @@ class AutoClipProcessor(
                 writeField("timestamp_granularities[]", "segment")
 
                 out.writeBytes("--$boundary\r\n")
-                out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"${audioFile.name}\"\r\n")
-                out.writeBytes("Content-Type: audio/mp4\r\n\r\n")
+                out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"audio.m4a\"\r\n")
+                out.writeBytes("Content-Type: audio/m4a\r\n\r\n")
                 out.write(audioBytes)
                 out.writeBytes("\r\n")
                 out.writeBytes("--$boundary--\r\n")
@@ -370,7 +425,16 @@ class AutoClipProcessor(
             }
         }
 
-        require(segments.isNotEmpty()) { "Whisper tidak menemukan ucapan dalam audio." }
+        // Jika video pendek namun Whisper hanya mengembalikan root text tanpa array segments
+        if (segments.isEmpty()) {
+            val fullText = responseJson.optString("text", "").trim()
+            val dur = responseJson.optDouble("duration", 15.0).coerceAtLeast(5.0)
+            if (fullText.isNotEmpty()) {
+                segments.add(TranscriptSegment(1, 0.0, dur, fullText))
+            }
+        }
+
+        require(segments.isNotEmpty()) { "Whisper tidak menemukan ucapan suara di dalam audio rekaman." }
         return segments
     }
 
@@ -380,7 +444,13 @@ class AutoClipProcessor(
         videoDur: Double,
         listener: ProgressListener
     ): List<ValidatedClip> {
-        val model = settingsRepo.autoClipQwenModel.ifBlank { SettingsRepository.DEFAULT_QWEN_MODEL }
+        val preferredModel = settingsRepo.autoClipQwenModel.ifBlank { SettingsRepository.DEFAULT_QWEN_MODEL }
+        val fallbackModels = listOf(
+            preferredModel,
+            "qwen/qwen3-32b",
+            "qwen-qwq-32b",
+            "llama-3.3-70b-versatile"
+        ).distinct()
 
         val transcriptTxt = segments.joinToString("\n") { s ->
             val bad = hasForbiddenWords(s.text)
@@ -409,61 +479,71 @@ class AutoClipProcessor(
             append("TRANSKRIP:\n$transcriptTxt")
         }
 
-        val reqJson = JSONObject().apply {
-            put("model", model)
-            put("temperature", 0.25)
-            put("max_completion_tokens", 4096)
-            put("response_format", JSONObject().put("type", "json_object"))
-            val msgs = JSONArray()
-                .put(JSONObject().put("role", "system").put("content", "Kembalikan hanya JSON valid tanpa markdown atau penjelasan tambahan."))
-                .put(JSONObject().put("role", "user").put("content", prompt))
-            put("messages", msgs)
-        }
-
-        val rawClipsJson = try {
-            executeWithRollingKeys(
-                apiKeys = apiKeys,
-                onKeySwitch = { from, to ->
-                    listener.onStepProgress(3, 5, "3/5 Qwen AI", "Rolling Key #$from -> #$to...")
-                }
-            ) { apiKey ->
-                val url = URL("https://api.groq.com/openai/v1/chat/completions")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    connectTimeout = 25_000
-                    readTimeout = 60_000
-                    setRequestProperty("Authorization", "Bearer $apiKey")
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                }
-                conn.outputStream.use { it.write(reqJson.toString().toByteArray(Charsets.UTF_8)) }
-
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val body = stream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } } ?: ""
-                if (code !in 200..299) {
-                    throw RuntimeException("HTTP $code: $body")
+        var rawClipsJson = JSONArray()
+        for (candidateModel in fallbackModels) {
+            try {
+                val reqJson = JSONObject().apply {
+                    put("model", candidateModel)
+                    put("temperature", 0.25)
+                    put("max_completion_tokens", 4096)
+                    put("response_format", JSONObject().put("type", "json_object"))
+                    val msgs = JSONArray()
+                        .put(JSONObject().put("role", "system").put("content", "Kembalikan hanya JSON valid tanpa markdown atau penjelasan tambahan."))
+                        .put(JSONObject().put("role", "user").put("content", prompt))
+                    put("messages", msgs)
                 }
 
-                val rootResp = JSONObject(body)
-                var content = rootResp.getJSONArray("choices")
-                    .getJSONObject(0)
-                    .getJSONObject("message")
-                    .optString("content", "{}")
-                    .trim()
+                rawClipsJson = executeWithRollingKeys(
+                    apiKeys = apiKeys,
+                    listener = listener,
+                    onKeySwitch = { from, to, reason ->
+                        listener.onLog("  [ROLLING KEY] Slot #$from ($reason) -> pindah ke Slot #$to...")
+                        listener.onStepProgress(3, 5, "3/5 Key #$to", "Rolling Key #$from -> #$to...")
+                    }
+                ) { apiKey, _ ->
+                    val url = URL("https://api.groq.com/openai/v1/chat/completions")
+                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        connectTimeout = 25_000
+                        readTimeout = 60_000
+                        setRequestProperty("Authorization", "Bearer $apiKey")
+                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    }
+                    conn.outputStream.use { it.write(reqJson.toString().toByteArray(Charsets.UTF_8)) }
 
-                if (content.startsWith("```")) {
-                    content = content.replace(Regex("^```(?:json)?\\s*", RegexOption.IGNORE_CASE), "")
-                        .replace(Regex("\\s*```$"), "")
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val body = stream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } } ?: ""
+                    if (code !in 200..299) {
+                        throw RuntimeException("HTTP $code: $body")
+                    }
+
+                    val rootResp = JSONObject(body)
+                    var content = rootResp.getJSONArray("choices")
+                        .getJSONObject(0)
+                        .getJSONObject("message")
+                        .optString("content", "{}")
+                        .trim()
+
+                    // Bersihkan tag <think>...</think> jika model Qwen mengeluarkannya
+                    content = content.replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "").trim()
+                    if (content.startsWith("```")) {
+                        content = content.replace(Regex("^```(?:json)?\\s*", RegexOption.IGNORE_CASE), "")
+                            .replace(Regex("\\s*```$"), "")
+                    }
+                    JSONObject(content).optJSONArray("clips") ?: JSONArray()
                 }
-                JSONObject(content).optJSONArray("clips") ?: JSONArray()
+                if (rawClipsJson.length() > 0) {
+                    listener.onLog("  -> Model LLM aktif: $candidateModel (${rawClipsJson.length()} kandidat hook)")
+                    break
+                }
+            } catch (e: Exception) {
+                listener.onLog("  [INFO] Model $candidateModel tidak tersedia (${e.message?.take(60)}), mencoba fallback...")
             }
-        } catch (_: Exception) {
-            // Jika model Qwen gagal / tidak ditemukan, tetap jalankan algoritma smart pair dari transkrip
-            JSONArray()
         }
 
-        return buildValidatedClipsFromSegments(segments, rawClipsJson)
+        return buildValidatedClipsFromSegments(segments, rawClipsJson, listener)
     }
 
     private data class CandidateBlock(
@@ -477,7 +557,8 @@ class AutoClipProcessor(
 
     private fun buildValidatedClipsFromSegments(
         segments: List<TranscriptSegment>,
-        rawClips: JSONArray
+        rawClips: JSONArray,
+        listener: ProgressListener
     ): List<ValidatedClip> {
         val byId = segments.associateBy { it.id }
         val maxId = byId.keys.maxOrNull() ?: return emptyList()
@@ -570,25 +651,24 @@ class AutoClipProcessor(
             }
         }
 
-        // Jika video lebih pendek (misal 15-28 detik saat testing), buat fallback 1 klip dari segmen bersih yang ada
+        // Jika durasi rekaman di bawah 28 detik (misal video tes singkat), tetap buat 1 klip fallback dari segmen bersih
         if (candidateClips.isEmpty()) {
+            listener.onLog("  [INFO] Durasi bersih < 28d, mengaktifkan mode Fallback 1 Klip...")
             val cleanSegs = segments.filter { hasForbiddenWords(it.text) == null }
             if (cleanSegs.isNotEmpty()) {
                 val st = cleanSegs.first().start
-                val en = cleanSegs.last().end
-                if (en > st) {
-                    val firstMeta = if (rawClips.length() > 0) rawClips.optJSONObject(0) else null
-                    candidateClips.add(
-                        CandidateBlock(
-                            startSid = cleanSegs.first().id,
-                            endSid = cleanSegs.last().id,
-                            duration = en - st,
-                            ranges = listOf(TimeRange(st, en)),
-                            score = 50,
-                            meta = firstMeta
-                        )
+                val en = cleanSegs.last().end.coerceAtLeast(st + 1.0)
+                val firstMeta = if (rawClips.length() > 0) rawClips.optJSONObject(0) else null
+                candidateClips.add(
+                    CandidateBlock(
+                        startSid = cleanSegs.first().id,
+                        endSid = cleanSegs.last().id,
+                        duration = en - st,
+                        ranges = listOf(TimeRange(st, en)),
+                        score = 50,
+                        meta = firstMeta
                     )
-                }
+                )
             }
         }
 
@@ -646,10 +726,6 @@ class AutoClipProcessor(
         return validated
     }
 
-    /**
-     * Memotong dan menyambung (smart concat) beberapa rentang waktu secara Lossless Stream Copy (-c copy)
-     * menggunakan MediaExtractor (SEEK_TO_PREVIOUS_SYNC) dan MediaMuxer bawaan Android.
-     */
     private fun cutAndMergeClipNative(
         sourceVideo: File,
         ranges: List<TimeRange>,
@@ -691,7 +767,6 @@ class AutoClipProcessor(
                 val targetStartUs = (range.start * 1_000_000.0).toLong().coerceAtLeast(0L)
                 val targetEndUs = (range.end * 1_000_000.0).toLong().coerceAtLeast(targetStartUs + 500_000L)
 
-                // Cari Keyframe terdekat sebelum targetStartUs (sama seperti find_nearest_kf di slsr_workflow.py)
                 for (i in 0 until extractor.trackCount) extractor.unselectTrack(i)
                 extractor.selectTrack(videoTrack)
                 extractor.seekTo(targetStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
@@ -803,10 +878,6 @@ class AutoClipProcessor(
         }
     }
 
-    /**
-     * Menyalin caption secara terbalik (Klip 2 lalu Klip 1 dengan jeda 800ms)
-     * agar di Papan Klip Gboard urutannya Klip 1 paling atas, Klip 2 di bawahnya.
-     */
     private fun copyCaptionsSequentiallyToClipboard(clips: List<ValidatedClip>) {
         if (clips.isEmpty()) return
         val mainHandler = Handler(Looper.getMainLooper())

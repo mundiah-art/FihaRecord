@@ -22,6 +22,7 @@ import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
@@ -37,6 +38,7 @@ import com.fiha.record.ui.AreaSelectionOverlayView
 import com.fiha.record.ui.BubbleEdge
 import com.fiha.record.ui.CapturePermissionActivity
 import com.fiha.record.ui.ExpandedMenuWindowView
+import com.fiha.record.ui.FloatingTerminalLogWindowView
 import com.fiha.record.ui.MainBubbleWindowView
 import com.fiha.record.ui.SettingsActivity
 import com.fiha.record.util.AutoClipProcessor
@@ -96,11 +98,17 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     // WINDOW 3: Khusus untuk Overlay Pemilihan Area
     private var areaComposeView: ComposeView? = null
 
+    // WINDOW 4: Khusus untuk Floating Terminal Log Console (bisa di-minimize & dibuka kapan saja)
+    private var terminalLogView: ComposeView? = null
+    private lateinit var terminalLogParams: WindowManager.LayoutParams
+    private val autoClipLogs = mutableStateListOf<String>()
+
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var avRecorder: MediaCodecAvRecorder? = null
     private var glCropper: GlScreenCropper? = null
     private var currentOutputFile: File? = null
+    private var isStoppingCapture: Boolean = false
 
     // Koordinat area yang dipilih pengguna (null jika belum memilih / full screen)
     private var selectedCropX: Int = 0
@@ -355,6 +363,9 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                             showMenuPopupWindow()
                         }
                     },
+                    onToggleTerminalLog = {
+                        toggleTerminalLogWindow()
+                    },
                     onStopRecording = { stopCapture() },
                     onDrag = { dx, dy ->
                         snapAnimator?.cancel()
@@ -394,10 +405,10 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
         val bubbleSize = dpToPx(36f)
         val gap = dpToPx(12f)
-        // 3 tombol (Crop, Settings, Close)
+        // 4 tombol (Crop, Terminal Log, Settings, Close)
         val menuVertWidth = dpToPx(44f)
-        val menuVertHeight = dpToPx(122f)
-        val menuHorizWidth = dpToPx(122f)
+        val menuVertHeight = dpToPx(160f)
+        val menuHorizWidth = dpToPx(160f)
         val menuHorizHeight = dpToPx(44f)
 
         val (menuX, menuY) = when (currentEdge) {
@@ -446,6 +457,10 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                         hideMenuPopupWindow()
                         showAreaSelectionOverlay()
                     },
+                    onToggleTerminalLog = {
+                        hideMenuPopupWindow()
+                        toggleTerminalLogWindow()
+                    },
                     onOpenSettings = {
                         hideMenuPopupWindow()
                         val settingsIntent = Intent(this@FloatingOverlayService, SettingsActivity::class.java).apply {
@@ -473,6 +488,89 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             menuPopupView = null
         }
         isMenuExpanded = false
+    }
+
+    private fun toggleTerminalLogWindow() {
+        if (terminalLogView != null) {
+            hideTerminalLogWindow()
+        } else {
+            showTerminalLogWindow()
+        }
+    }
+
+    private fun showTerminalLogWindow() {
+        if (terminalLogView != null) return
+
+        val metrics = DisplayMetrics()
+        windowManager.defaultDisplay.getRealMetrics(metrics)
+
+        val winW = dpToPx(330f)
+        val winH = dpToPx(250f)
+
+        terminalLogParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = ((metrics.widthPixels - winW) / 2).coerceAtLeast(dpToPx(8f))
+            y = ((metrics.heightPixels - winH) / 3).coerceAtLeast(dpToPx(24f))
+        }
+
+        terminalLogView = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(this@FloatingOverlayService)
+            setViewTreeViewModelStoreOwner(this@FloatingOverlayService)
+            setViewTreeSavedStateRegistryOwner(this@FloatingOverlayService)
+            setContent {
+                FloatingTerminalLogWindowView(
+                    logs = autoClipLogs,
+                    isRunning = isProcessingAutoClip,
+                    statusText = autoClipStatusText,
+                    onMinimize = { hideTerminalLogWindow() },
+                    onClear = { autoClipLogs.clear() },
+                    onDrag = { dx, dy ->
+                        val screenM = DisplayMetrics()
+                        windowManager.defaultDisplay.getRealMetrics(screenM)
+                        terminalLogParams.x = (terminalLogParams.x + dx.roundToInt())
+                            .coerceIn(0, (screenM.widthPixels - dpToPx(120f)).coerceAtLeast(1))
+                        terminalLogParams.y = (terminalLogParams.y + dy.roundToInt())
+                            .coerceIn(0, (screenM.heightPixels - dpToPx(80f)).coerceAtLeast(1))
+                        try {
+                            windowManager.updateViewLayout(terminalLogView, terminalLogParams)
+                        } catch (_: Exception) {}
+                    }
+                )
+            }
+        }
+
+        windowManager.addView(terminalLogView, terminalLogParams)
+    }
+
+    private fun hideTerminalLogWindow() {
+        terminalLogView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {}
+            terminalLogView = null
+        }
+    }
+
+    private fun appendTerminalLog(line: String) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            autoClipLogs.add(line)
+            if (autoClipLogs.size > 400) {
+                autoClipLogs.removeAt(0)
+            }
+        } else {
+            Handler(Looper.getMainLooper()).post {
+                autoClipLogs.add(line)
+                if (autoClipLogs.size > 400) {
+                    autoClipLogs.removeAt(0)
+                }
+            }
+        }
     }
 
     private fun showAreaSelectionOverlay() {
@@ -662,38 +760,54 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     }
 
     private fun stopCapture() {
+        if (isStoppingCapture) return
         cancelCountdown()
         if (!isRecording && avRecorder == null) {
-            mediaProjection?.stop()
+            val proj = mediaProjection
             mediaProjection = null
+            try { proj?.stop() } catch (_: Exception) {}
             return
         }
-        stopTimer()
+        isStoppingCapture = true
+        try {
+            stopTimer()
 
-        virtualDisplay?.release()
-        virtualDisplay = null
+            virtualDisplay?.release()
+            virtualDisplay = null
 
-        glCropper?.release()
-        glCropper = null
+            glCropper?.release()
+            glCropper = null
 
-        avRecorder?.stopAndRelease()
-        avRecorder = null
+            avRecorder?.stopAndRelease()
+            avRecorder = null
 
-        mediaProjection?.stop()
-        mediaProjection = null
-        isRecording = false
+            isRecording = false
 
-        val fileToSave = currentOutputFile
-        if (fileToSave != null && fileToSave.exists() && fileToSave.length() > 0) {
-            if (settingsRepo.isAutoClipEnabled) {
-                runLiveAutoClipWorkflow(fileToSave)
-            } else {
-                saveVideoToPublicGallery(fileToSave)
+            // Ambil dan kosongkan currentOutputFile SEBELUM mediaProjection.stop()
+            // agar callback onStop() Android 14 tidak memicu stopCapture() kedua kalinya pada file yang sama!
+            val fileToSave = currentOutputFile
+            currentOutputFile = null
+
+            val proj = mediaProjection
+            mediaProjection = null
+            try { proj?.stop() } catch (_: Exception) {}
+
+            if (fileToSave != null && fileToSave.exists() && fileToSave.length() > 0) {
+                if (settingsRepo.isAutoClipEnabled) {
+                    // Pindahkan ke nama file unik tersendiri supaya 100% aman selama worker berjalan
+                    val workerFile = File(cacheDir, "autoclip_input_${System.currentTimeMillis()}.mp4")
+                    val moved = if (fileToSave.renameTo(workerFile)) workerFile else fileToSave
+                    runLiveAutoClipWorkflow(moved)
+                } else {
+                    saveVideoToPublicGallery(fileToSave)
+                }
             }
-        }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, buildNotification("FihaRecord Siap"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, buildNotification("FihaRecord Siap"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            }
+        } finally {
+            isStoppingCapture = false
         }
     }
 
@@ -701,6 +815,8 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         val mainHandler = Handler(Looper.getMainLooper())
         isProcessingAutoClip = true
         autoClipStatusText = "1/5 Audio..."
+        autoClipLogs.clear()
+        appendTerminalLog("$ autoclip --input ${rawFile.name}")
         updateServiceNotification("AutoClip [1/5]: Mengekstrak Audio...")
 
         Thread({
@@ -714,6 +830,10 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                                 autoClipStatusText = label
                                 updateServiceNotification("AutoClip [$step/$totalSteps]: $detail")
                             }
+                        }
+
+                        override fun onLog(line: String) {
+                            appendTerminalLog(line)
                         }
                     }
                 )
@@ -733,6 +853,9 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                 }
             } catch (e: Throwable) {
                 e.printStackTrace()
+                appendTerminalLog("")
+                appendTerminalLog("[GAGAL] ${e.javaClass.simpleName}: ${e.message}")
+                appendTerminalLog("[AMAN] Menyimpan video rekaman asli ke Galeri...")
                 mainHandler.post {
                     isProcessingAutoClip = false
                     autoClipStatusText = ""
@@ -864,6 +987,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         }
         stopCapture()
         hideMenuPopupWindow()
+        hideTerminalLogWindow()
         mainBubbleView?.let {
             try {
                 windowManager.removeView(it)

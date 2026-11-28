@@ -132,6 +132,15 @@ fun SettingsScreen(
     var trashHours by remember { mutableIntStateOf(repo.trashRetentionHours) }
     var trashMinutes by remember { mutableIntStateOf(repo.trashRetentionMinutes) }
 
+    // States AutoClip (Spesial)
+    var autoClipEnabled by remember { mutableStateOf(repo.isAutoClipEnabled) }
+    var autoClipKeys by remember { mutableStateOf(repo.getGroqApiKeys()) }
+    var autoClipQwenModel by remember { mutableStateOf(repo.autoClipQwenModel) }
+    var autoClipSlsr by remember { mutableStateOf(repo.isAutoClipSlsrEnabled) }
+    var autoClipCopyCaption by remember { mutableStateOf(repo.isAutoClipCopyCaptionEnabled) }
+    var showApiKeyDialog by remember { mutableStateOf(false) }
+    var showQwenModelDialog by remember { mutableStateOf(false) }
+
     // Audio permission launcher
     val audioPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -555,35 +564,8 @@ fun SettingsScreen(
 
             // ==================== KATEGORI 3: SPESIAL ====================
             SettingsCategoryCard(title = "Spesial") {
-                val infiniteTransition = rememberInfiniteTransition(label = "specialPulse")
-                val glowAlpha by infiniteTransition.animateFloat(
-                    initialValue = 0.5f,
-                    targetValue = 1.0f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(1600, easing = FastOutSlowInEasing),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "glowAlpha"
-                )
-
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-                                )
-                            )
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f * glowAlpha),
-                            shape = RoundedCornerShape(14.dp)
-                        )
-                        .padding(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     MinimalSettingIcon(
@@ -594,7 +576,7 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "Fitur Spesial",
+                                text = "AutoClip AI + SLSR",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -605,7 +587,7 @@ fun SettingsScreen(
                                 shape = RoundedCornerShape(6.dp)
                             ) {
                                 Text(
-                                    text = "UPCOMING",
+                                    text = "GROQ",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.secondary,
@@ -613,12 +595,142 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Fitur eksklusif segera hadir di pembaruan berikutnya.",
+                            text = if (autoClipEnabled) {
+                                "Aktif • Otomatis potong hook & injeksi SLSR selesai rekam"
+                            } else {
+                                "Potong otomatis pakai Whisper Turbo + Qwen + TikTok SLSR"
+                            },
                             fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (autoClipEnabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    Switch(
+                        checked = autoClipEnabled,
+                        onCheckedChange = {
+                            autoClipEnabled = it
+                            repo.isAutoClipEnabled = it
+                        }
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = autoClipEnabled,
+                    enter = expandVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // - Multi API Key Groq (Rolling Key)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .clickable { showApiKeyDialog = true }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Key,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Multi API Key Groq (Rolling)",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (autoClipKeys.isEmpty()) {
+                                        "Belum ada API Key (Ketuk untuk tambah)"
+                                    } else {
+                                        "${autoClipKeys.size} Slot API Key aktif • Otomatis rolling saat limit"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = if (autoClipKeys.isEmpty()) Color(0xFFE53935) else MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Outlined.ChevronRight,
+                                contentDescription = "Kelola Key",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        // - Model LLM Qwen & Transkrip Whisper
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .clickable { showQwenModelDialog = true }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Memory,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Engine AI (Whisper + Qwen)",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "whisper-large-v3-turbo • $autoClipQwenModel",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "Ubah Model",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        // - Toggle Injeksi TikTok SLSR & Copy Caption Gboard
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PillOptionChip(
+                                text = if (autoClipSlsr) "SLSR: ON" else "SLSR: OFF",
+                                selected = autoClipSlsr,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    autoClipSlsr = !autoClipSlsr
+                                    repo.isAutoClipSlsrEnabled = autoClipSlsr
+                                }
+                            )
+                            PillOptionChip(
+                                text = if (autoClipCopyCaption) "Auto-Copy Caption: ON" else "Auto-Copy Caption: OFF",
+                                selected = autoClipCopyCaption,
+                                modifier = Modifier.weight(1.3f),
+                                onClick = {
+                                    autoClipCopyCaption = !autoClipCopyCaption
+                                    repo.isAutoClipCopyCaptionEnabled = autoClipCopyCaption
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -906,6 +1018,179 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = { showStorageDialog = false }) {
                     Text("Tutup")
+                }
+            }
+        )
+    }
+
+    // Dialog Multi API Key Groq (Rolling Key Manager)
+    if (showApiKeyDialog) {
+        var newKeyInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showApiKeyDialog = false },
+            title = {
+                Text("Multi API Key Groq (Rolling)", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Jika salah satu API Key terkena limit/error, AutoClip otomatis berpindah (rolling) ke slot berikutnya.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (autoClipKeys.isEmpty()) {
+                        Text(
+                            text = "Belum ada API Key tersimpan.",
+                            fontSize = 12.sp,
+                            color = Color(0xFFE53935),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            autoClipKeys.forEachIndexed { idx, key ->
+                                val masked = if (key.length >= 12) {
+                                    "${key.take(7)}...${key.takeLast(4)}"
+                                } else {
+                                    key
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Slot #${idx + 1}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = masked,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            repo.removeGroqApiKey(key)
+                                            autoClipKeys = repo.getGroqApiKeys()
+                                        },
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Delete,
+                                            contentDescription = "Hapus Key",
+                                            tint = Color(0xFFE53935),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = newKeyInput,
+                        onValueChange = { newKeyInput = it },
+                        label = { Text("Tambah API Key (gsk_...)") },
+                        placeholder = { Text("Bisa paste beberapa key sekaligus") },
+                        singleLine = false,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Button(
+                        onClick = {
+                            if (newKeyInput.isNotBlank()) {
+                                repo.addGroqApiKey(newKeyInput)
+                                autoClipKeys = repo.getGroqApiKeys()
+                                newKeyInput = ""
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Tambah ke Slot Rolling")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showApiKeyDialog = false }) {
+                    Text("Selesai")
+                }
+            }
+        )
+    }
+
+    // Dialog Pilihan Model Qwen di Groq
+    if (showQwenModelDialog) {
+        var customModel by remember { mutableStateOf(autoClipQwenModel) }
+        val modelPresets = listOf(
+            "qwen/qwen3.8-27b",
+            "qwen/qwen3-32b",
+            "qwen-qwq-32b"
+        )
+        AlertDialog(
+            onDismissRequest = { showQwenModelDialog = false },
+            title = { Text("Model LLM Qwen (Groq)", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Pilih atau ketik ID model Qwen di Groq:",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    modelPresets.forEach { preset ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (customModel == preset) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                )
+                                .clickable { customModel = preset }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = preset,
+                                fontSize = 13.sp,
+                                fontWeight = if (customModel == preset) FontWeight.Bold else FontWeight.Normal,
+                                color = if (customModel == preset) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = customModel,
+                        onValueChange = { customModel = it },
+                        label = { Text("Model ID") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val cleaned = customModel.trim().ifEmpty { SettingsRepository.DEFAULT_QWEN_MODEL }
+                        autoClipQwenModel = cleaned
+                        repo.autoClipQwenModel = cleaned
+                        showQwenModelDialog = false
+                    }
+                ) {
+                    Text("Simpan")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQwenModelDialog = false }) {
+                    Text("Batal")
                 }
             }
         )

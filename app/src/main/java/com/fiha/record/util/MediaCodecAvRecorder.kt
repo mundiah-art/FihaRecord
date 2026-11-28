@@ -84,7 +84,7 @@ class MediaCodecAvRecorder(
 
     @SuppressLint("MissingPermission")
     private fun setupAudioPipeline() {
-        val channelConfig = AudioFormat.CHANNEL_IN_MONO
+        val channelConfig = AudioFormat.CHANNEL_IN_STEREO
         val encoding = AudioFormat.ENCODING_PCM_16BIT
         val minBufSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, channelConfig, encoding)
             .coerceAtLeast(4096) * 2
@@ -140,7 +140,7 @@ class MediaCodecAvRecorder(
 
         if (micRecord != null || internalRecord != null) {
             try {
-                val audioFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1).apply {
+                val audioFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 2).apply {
                     setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
                     setInteger(MediaFormat.KEY_BIT_RATE, AUDIO_BITRATE)
                     setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
@@ -244,8 +244,8 @@ class MediaCodecAvRecorder(
 
             if (readBytes > 0) {
                 val readFinishedUs = System.nanoTime() / 1000L
-                val samplesInChunk = (readBytes / 2).toLong() // 16-bit mono = 2 bytes per sample
-                val chunkDurationUs = (samplesInChunk * 1_000_000L) / SAMPLE_RATE
+                val framesInChunk = (readBytes / 4).toLong() // 16-bit stereo = 4 bytes per audio frame
+                val chunkDurationUs = (framesInChunk * 1_000_000L) / SAMPLE_RATE
 
                 // AudioRecord.read() blocks UNTIL the chunk is full, so the first sample of this chunk
                 // was actually captured (readFinishedUs - chunkDurationUs) ago!
@@ -253,7 +253,7 @@ class MediaCodecAvRecorder(
                     anchorAudioStartUs = readFinishedUs - chunkDurationUs
                 }
                 val chunkPtsUs = anchorAudioStartUs + ((totalSamplesQueued * 1_000_000L) / SAMPLE_RATE)
-                totalSamplesQueued += samplesInChunk
+                totalSamplesQueued += framesInChunk
 
                 try {
                     val inIdx = codec.dequeueInputBuffer(10_000)

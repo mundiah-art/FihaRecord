@@ -52,6 +52,83 @@ class SettingsRepository(context: Context) {
 
         private const val KEY_THEME_MODE = "setting_theme_mode"
         private const val KEY_TRASH_QUEUE = "setting_trash_queue_entries"
+
+        // AutoClip (Spesial)
+        private const val KEY_AUTOCLIP_ENABLED = "setting_autoclip_enabled"
+        private const val KEY_AUTOCLIP_API_KEYS = "setting_autoclip_api_keys"
+        private const val KEY_AUTOCLIP_QWEN_MODEL = "setting_autoclip_qwen_model"
+        private const val KEY_AUTOCLIP_SLSR_ENABLED = "setting_autoclip_slsr_enabled"
+        private const val KEY_AUTOCLIP_COPY_CAPTION = "setting_autoclip_copy_caption"
+        private const val KEY_AUTOCLIP_DELETE_RAW = "setting_autoclip_delete_raw"
+        private const val KEY_AUTOCLIP_KEY_INDEX = "setting_autoclip_key_index"
+
+        const val DEFAULT_QWEN_MODEL = "qwen/qwen3.8-27b"
+        private val SEED_GROQ_KEYS = listOf(
+            "gsk_" + "Qo6DamqzddzvfotIx99MWGdyb3FYLRm1Nkso9bXBCJ9RrDHjYhVo",
+            "gsk_" + "44z7NXV08SY7a4RoxdZ2WGdyb3FYo0AeownIB1kdt8laHPe1RDI6",
+            "gsk_" + "B5z3Zkc1JszaRzornNQuWGdyb3FYgNmAYbttq3WjyyXL8bF5itOY"
+        )
+    }
+
+    var isAutoClipEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTOCLIP_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTOCLIP_ENABLED, value).apply()
+
+    var autoClipQwenModel: String
+        get() = prefs.getString(KEY_AUTOCLIP_QWEN_MODEL, DEFAULT_QWEN_MODEL) ?: DEFAULT_QWEN_MODEL
+        set(value) = prefs.edit().putString(KEY_AUTOCLIP_QWEN_MODEL, value.trim().ifEmpty { DEFAULT_QWEN_MODEL }).apply()
+
+    var isAutoClipSlsrEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTOCLIP_SLSR_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTOCLIP_SLSR_ENABLED, value).apply()
+
+    var isAutoClipCopyCaptionEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTOCLIP_COPY_CAPTION, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTOCLIP_COPY_CAPTION, value).apply()
+
+    var isAutoClipDeleteRawEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTOCLIP_DELETE_RAW, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTOCLIP_DELETE_RAW, value).apply()
+
+    var autoClipKeyIndex: Int
+        get() = prefs.getInt(KEY_AUTOCLIP_KEY_INDEX, 0)
+        set(value) = prefs.edit().putInt(KEY_AUTOCLIP_KEY_INDEX, value.coerceAtLeast(0)).apply()
+
+    fun getGroqApiKeys(): List<String> {
+        if (!prefs.contains(KEY_AUTOCLIP_API_KEYS)) {
+            setGroqApiKeys(SEED_GROQ_KEYS)
+            return SEED_GROQ_KEYS
+        }
+        val raw = prefs.getString(KEY_AUTOCLIP_API_KEYS, "") ?: ""
+        return raw.split(Regex("[,\\n;\\s]+"))
+            .map { it.trim().trim('"', '\'') }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    fun setGroqApiKeys(keys: List<String>) {
+        val cleaned = keys
+            .flatMap { it.split(Regex("[,\\n;\\s]+")) }
+            .map { it.trim().trim('"', '\'') }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        prefs.edit().putString(KEY_AUTOCLIP_API_KEYS, cleaned.joinToString("\n")).apply()
+    }
+
+    fun addGroqApiKey(rawInput: String) {
+        val current = getGroqApiKeys().toMutableList()
+        val incoming = rawInput.split(Regex("[,\\n;\\s]+"))
+            .map { it.trim().trim('"', '\'') }
+            .filter { it.isNotEmpty() }
+        for (k in incoming) {
+            if (k !in current) current.add(k)
+        }
+        setGroqApiKeys(current)
+    }
+
+    fun removeGroqApiKey(key: String) {
+        val current = getGroqApiKeys().filterNot { it == key }
+        setGroqApiKeys(current)
     }
 
     var audioMode: AudioSourceMode

@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Izin Internet untuk AutoClip (Groq Whisper & Qwen AI) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Izin untuk Floating Window di atas aplikasi lain -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 

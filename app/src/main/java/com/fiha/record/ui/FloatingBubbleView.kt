@@ -31,6 +31,8 @@ enum class BubbleEdge {
 @Composable
 fun MainBubbleWindowView(
     isRecording: Boolean,
+    isProcessingAutoClip: Boolean,
+    autoClipStatusText: String,
     countdownRemaining: Int,
     recordingDurationSeconds: Long,
     currentEdge: BubbleEdge,
@@ -45,7 +47,44 @@ fun MainBubbleWindowView(
 
     val isHorizontalEdge = currentEdge == BubbleEdge.TOP || currentEdge == BubbleEdge.BOTTOM
 
-    if (countdownRemaining > 0) {
+    if (isProcessingAutoClip) {
+        Surface(
+            modifier = Modifier
+                .height(32.dp)
+                .shadow(6.dp, RoundedCornerShape(16.dp))
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onDrag(dragAmount.x, dragAmount.y)
+                        },
+                        onDragEnd = { onDragEnd() },
+                        onDragCancel = { onDragEnd() }
+                    )
+                },
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xEE6750A4),
+            tonalElevation = 6.dp
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = autoClipStatusText.ifBlank { "AutoClip..." },
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    } else if (countdownRemaining > 0) {
         Box(
             modifier = Modifier
                 .size(40.dp)

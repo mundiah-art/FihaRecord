@@ -39,6 +39,7 @@ import com.fiha.record.ui.CapturePermissionActivity
 import com.fiha.record.ui.ExpandedMenuWindowView
 import com.fiha.record.ui.MainBubbleWindowView
 import com.fiha.record.ui.SettingsActivity
+import com.fiha.record.util.AutoClipProcessor
 import com.fiha.record.util.GlScreenCropper
 import com.fiha.record.util.MediaCodecAvRecorder
 import java.io.File
@@ -109,6 +110,8 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     private var hasCustomArea: Boolean = false
 
     private var isRecording by mutableStateOf(false)
+    private var isProcessingAutoClip by mutableStateOf(false)
+    private var autoClipStatusText by mutableStateOf("")
     private var countdownRemaining by mutableIntStateOf(0)
     private var recordingDurationSeconds by mutableLongStateOf(0L)
     private var currentEdge by mutableStateOf(BubbleEdge.LEFT)
@@ -340,6 +343,8 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             setContent {
                 MainBubbleWindowView(
                     isRecording = isRecording,
+                    isProcessingAutoClip = isProcessingAutoClip,
+                    autoClipStatusText = autoClipStatusText,
                     countdownRemaining = countdownRemaining,
                     recordingDurationSeconds = recordingDurationSeconds,
                     currentEdge = currentEdge,
@@ -680,12 +685,76 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
         val fileToSave = currentOutputFile
         if (fileToSave != null && fileToSave.exists() && fileToSave.length() > 0) {
-            saveVideoToPublicGallery(fileToSave)
+            if (settingsRepo.isAutoClipEnabled) {
+                runLiveAutoClipWorkflow(fileToSave)
+            } else {
+                saveVideoToPublicGallery(fileToSave)
+            }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, buildNotification("FihaRecord Siap"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         }
+    }
+
+    private fun runLiveAutoClipWorkflow(rawFile: File) {
+        val mainHandler = Handler(Looper.getMainLooper())
+        isProcessingAutoClip = true
+        autoClipStatusText = "1/5 Audio..."
+        updateServiceNotification("AutoClip [1/5]: Mengekstrak Audio...")
+
+        Thread({
+            try {
+                val processor = AutoClipProcessor(this@FloatingOverlayService, settingsRepo)
+                val result = processor.processVideo(
+                    sourceVideo = rawFile,
+                    listener = object : AutoClipProcessor.ProgressListener {
+                        override fun onStepProgress(step: Int, totalSteps: Int, label: String, detail: String) {
+                            mainHandler.post {
+                                autoClipStatusText = label
+                                updateServiceNotification("AutoClip [$step/$totalSteps]: $detail")
+                            }
+                        }
+                    }
+                )
+
+                rawFile.delete()
+                mainHandler.post {
+                    isProcessingAutoClip = false
+                    autoClipStatusText = ""
+                    updateServiceNotification("FihaRecord Siap")
+                    val clipCount = result.savedUris.size
+                    val captionMsg = if (settingsRepo.isAutoClipCopyCaptionEnabled) " & Caption disalin ke Gboard!" else "!"
+                    Toast.makeText(
+                        this@FloatingOverlayService,
+                        "AutoClip Selesai: $clipCount Klip SLSR tersimpan$captionMsg",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            } catch (e: Throwable) {
+                e.printStackTrace()
+                mainHandler.post {
+                    isProcessingAutoClip = false
+                    autoClipStatusText = ""
+                    updateServiceNotification("FihaRecord Siap")
+                    Toast.makeText(
+                        this@FloatingOverlayService,
+                        "AutoClip gagal (${e.message}), menyimpan video asli ke Galeri...",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    if (rawFile.exists() && rawFile.length() > 0) {
+                        saveVideoToPublicGallery(rawFile)
+                    }
+                }
+            }
+        }, "FihaAutoClipWorker").start()
+    }
+
+    private fun updateServiceNotification(text: String) {
+        try {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.notify(NOTIFICATION_ID, buildNotification(text))
+        } catch (_: Exception) {}
     }
 
     private fun saveVideoToPublicGallery(file: File) {

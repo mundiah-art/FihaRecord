@@ -61,8 +61,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var mediaRecorder: MediaRecorder? = null
-    
-    // State reaktif Compose untuk durasi timer
+
     private var isRecording by mutableStateOf(false)
     private var recordingDurationSeconds by mutableLongStateOf(0L)
     private var timerHandler: Handler? = null
@@ -96,13 +95,30 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
                 }
+
                 if (resultCode == Activity.RESULT_OK && data != null) {
+                    // Wajib mempromosikan Service ke tipe mediaProjection SEBELUM memanggil getMediaProjection!
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         startForeground(NOTIFICATION_ID, buildNotification("Merekam Layar..."), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
                     } else {
                         startForeground(NOTIFICATION_ID, buildNotification("Merekam Layar..."))
                     }
-                    startCapture(resultCode, data)
+
+                    // Android 14 HyperOS Callback Requirement
+                    val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                    val proj = projectionManager.getMediaProjection(resultCode, data)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        proj?.registerCallback(object : MediaProjection.Callback() {
+                            override fun onStop() {
+                                stopCapture()
+                            }
+                        }, Handler(Looper.getMainLooper()))
+                    }
+                    mediaProjection = proj
+
+                    startCapture()
+                } else {
+                    Toast.makeText(this, "Izin rekam layar dibatalkan", Toast.LENGTH_SHORT).show()
                 }
             }
             ACTION_STOP_RECORDING -> stopCapture()
@@ -193,59 +209,57 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         }
     }
 
-    private fun startCapture(resultCode: Int, data: Intent) {
-        try {
-            val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjection = projectionManager.getMediaProjection(resultCode, data)
+    private fun startCapture() {
+        val proj = mediaProjection
+        if (proj == null) {
+            Toast.makeText(this, "MediaProjection tidak valid", Toast.LENGTH_SHORT).show()
+            return
+        }
 
+        try {
             val metrics = DisplayMetrics()
             windowManager.defaultDisplay.getRealMetrics(metrics)
 
-            // Pastikan resolusi genap (h264 requirement)
-            val captureWidth = if (metrics.widthPixels % 2 != 0) metrics.widthPixels - 1 else metrics.widthPixels
-            val captureHeight = if (metrics.heightPixels % 2 != 0) metrics.heightPixels - 1 else metrics.heightPixels
+            // Pastikan dimensi valid dan genap (kelipatan 2 untuk H.264 encoder)
+            val captureWidth = (metrics.widthPixels / 2) * 2
+            val captureHeight = (metrics.heightPixels / 2) * 2
 
             val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir
             val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
             val outputFile = File(dir, "FihaRecord_$timeStamp.mp4")
 
-            mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(this)
             } else {
                 @Suppress("DEPRECATION")
                 MediaRecorder()
-            }.apply {
-                // Di Android 14, audio opsional; tangani bila izin audio belum diaktifkan
-                try {
-                    setAudioSource(MediaRecorder.AudioSource.MIC)
-                } catch (_: Exception) {}
-                setVideoSource(MediaRecorder.VideoSource.SURFACE)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setOutputFile(outputFile.absolutePath)
-                setVideoSize(captureWidth, captureHeight)
-                setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-                try {
-                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                } catch (_: Exception) {}
-                setVideoEncodingBitRate(6 * 1000 * 1000)
-                setVideoFrameRate(30)
-                prepare()
             }
 
-            virtualDisplay = mediaProjection?.createVirtualDisplay(
+            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setOutputFile(outputFile.absolutePath)
+            recorder.setVideoSize(captureWidth, captureHeight)
+            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            recorder.setVideoEncodingBitRate(6 * 1000 * 1000)
+            recorder.setVideoFrameRate(30)
+            recorder.prepare()
+            mediaRecorder = recorder
+
+            virtualDisplay = proj.createVirtualDisplay(
                 "FihaRecordDisplay",
                 captureWidth, captureHeight, metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                mediaRecorder?.surface, null, null
+                recorder.surface, null, null
             )
 
-            mediaRecorder?.start()
+            recorder.start()
             isRecording = true
             startTimer()
-            Toast.makeText(this, "Perekaman dimulai", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) {
+            Toast.makeText(this, "Mulai merekam layar...", Toast.LENGTH_SHORT).show()
+        } catch (e: Throwable) {
             e.printStackTrace()
-            Toast.makeText(this, "Gagal mulai rekam: ${e.message}", Toast.LENGTH_LONG).show()
+            val err = e.message ?: e.javaClass.simpleName
+            Toast.makeText(this, "Gagal mulai rekam: $err", Toast.LENGTH_LONG).show()
             stopCapture()
         }
     }
@@ -271,7 +285,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     }
 
     private fun stopCapture() {
-        if (!isRecording) return
+        if (!isRecording && mediaRecorder == null) return
         stopTimer()
         try {
             mediaRecorder?.stop()
@@ -286,6 +300,11 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         mediaProjection?.stop()
         mediaProjection = null
         isRecording = false
+
+        // Kembalikan tipe Service ke Special Use setelah selesai merekam
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIFICATION_ID, buildNotification("FihaRecord Siap"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        }
         Toast.makeText(this, "Rekaman tersimpan di Galeri/Movies", Toast.LENGTH_SHORT).show()
     }
 

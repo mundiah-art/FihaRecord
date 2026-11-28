@@ -75,12 +75,38 @@ class AutoClipProcessor(
         private const val MAX_CLIP_SEC = 50.0
         private const val MIN_SUB_PART_SEC = 12.0
         private const val MIN_TOTAL_CLIP_SEC = 28.0
+        private const val PRICE_SAFETY_MARGIN_SEC = 0.25
 
-        private val FORBIDDEN_PATTERNS = listOf(
-            Regex("\\b(?:harga|harganya|seharga|nominal|rupiah|rp\\.?|idr)\\b", RegexOption.IGNORE_CASE) to "harga/nominal",
-            Regex("\\b(?:diskon|promo|promosi|cashback|voucher|kupon|potongan\\s+harga|flash\\s+sale|sale|deal)\\b", RegexOption.IGNORE_CASE) to "promo/diskon",
-            Regex("\\b(?:hemat\\s+\\d+|cuma\\s+\\d+|hanya\\s+\\d+|mulai\\s+dari\\s+\\d+)\\b", RegexOption.IGNORE_CASE) to "nominal/penawaran",
+        // Kamus Kosakata Live Shopping Indonesia untuk Whisper (agar "LD", "BB", "rayon twill", "75 ribu" tidak salah dengar)
+        private const val WHISPER_LIVE_FASHION_PROMPT =
+            "Transkrip live shopping fashion wanita Indonesia: LD, lingkar dada, BB, berat badan, TB, tinggi badan, " +
+            "PB, panjang baju, LP, lingkar pinggang, kg, kilo, cm, etalase, keranjang kuning, checkout, harga, ribu, " +
+            "rupiah, diskon, voucher, promo, cashback, flash sale, tebus murah, rayon, twill, crinkle, airflow, " +
+            "viscose, katun, rajut, knit, blouse, kemeja, gamis, one set, dress, kulot, jumbo, all size, tujuh puluh, " +
+            "delapan puluh, sembilan puluh, seratus."
+
+        // Pola kata harga/promo eksplisit (selalu diblokir di semua mode, termasuk Mode Tunggal)
+        private val EXPLICIT_PRICE_PATTERNS = listOf(
+            Regex("\\b(?:harga|harganya|seharga|nominal|rupiah|rp\\.?|idr|ribu|ribuan|rb\\b|cepek|gocap|goban|seceng|tebus\\s+murah|murce|under\\s+\\d+|di\\s+bawah\\s+\\d+)\\b", RegexOption.IGNORE_CASE) to "harga/nominal",
+            Regex("\\b(?:diskon|promo|promosi|cashback|voucher|kupon|potongan\\s+harga|flash\\s+sale|sale|deal|harga\\s+normal|harga\\s+live|harga\\s+coret|turun\\s+harga)\\b", RegexOption.IGNORE_CASE) to "promo/diskon",
+            Regex("\\b(?:hemat|cuma|hanya|mulai\\s+dari|jadi|turun\\s+jadi|dapat\\s+di|kena\\s+di|bayar|cukup|gak\\s+nyampe|nggak\\s+nyampe|ga\\s+sampai)\\s+(?:\\d{2,6}|(?:dua|tiga|empat|lima|enam|tujuh|tuju|delapan|lapan|sembilan|seratus|cepek|gocap|goban)(?:\\s+(?:puluh|pulu|ratus|ribu|lima|satu|dua|tiga|empat|enam|tujuh|delapan|sembilan))*)\\b", RegexOption.IGNORE_CASE) to "penawaran harga"
+        )
+
+        // Pola tambahan khusus Mode Standar (lokasi pengiriman)
+        private val EXTRA_STANDARD_FORBIDDEN_PATTERNS = listOf(
             Regex("\\b(?:lokasi\\s+pengiriman|pengiriman\\s+dari|dikirim\\s+dari|kirim\\s+dari|asal\\s+pengiriman|gudang\\s+di|berlokasi\\s+di)\\b", RegexOption.IGNORE_CASE) to "lokasi pengiriman"
+        )
+
+        // Pola konteks ukuran fisik (BB/TB/LD/LP/PB/etalase) agar angka ukuran TIDAK salah dianggap harga
+        private val SIZE_CONTEXT_REGEX = Regex(
+            "\\b(?:bb|bebe|be\\s*be|berat\\s+badan|tb|tinggi\\s+badan|ld|elde|el\\s*de|lingkar\\s+dada|lp|lingkar\\s+pinggang|lingkar\\s+paha|pb|pj|panjang|lebar|kg|kilo|cm|centi|senti|size|ukuran|etalase|nomor|no\\.?|kode|warna|motif|model|pcs|biji|pasang|detik|menit|jam)\\b",
+            RegexOption.IGNORE_CASE
+        )
+
+        // Pola angka lisan ala Host Live tanpa kata ribu/rupiah (misal "tujuh puluh", "delapan lima", "seratus dua puluh", "75", "89")
+        private val SPOKEN_OR_DIGIT_PRICE_NUM_REGEX = Regex(
+            "\\b(?:(?:(?:dua|tiga|empat|lima|enam|tujuh|tuju|delapan|lapan|sembilan)\\s+(?:puluh|pulu)(?:\\s+(?:satu|dua|tiga|empat|lima|enam|tujuh|tuju|delapan|sembilan))?)|(?:(?:lima|enam|tujuh|tuju|delapan|lapan|sembilan)\\s+(?:lima|sembilan|delapan|tujuh|tuju))|(?:seratus(?:\\s+(?:sepuluh|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|puluh|ribu))*)|(?:[3-9]\\d|1\\d{2}|2\\d{2})\\s*(?:k|rb|ribu|aja|doang|an)?)\\b",
+            RegexOption.IGNORE_CASE
         )
 
         private val CAPTION_FORBIDDEN_PATTERNS = listOf(
@@ -90,15 +116,46 @@ class AutoClipProcessor(
         )
     }
 
-    private fun hasForbiddenWords(text: String): String? {
-        for ((regex, label) in FORBIDDEN_PATTERNS) {
+    /**
+     * Deteksi Harga Kontekstual (Lapis 1 - Regex Cerdas):
+     * - Menangkap kata harga/promo eksplisit ("harga", "ribu", "diskon", "cuma tujuh puluh").
+     * - Menangkap angka lisan/digit tanpa kata "ribu" (misal "tujuh puluh", "delapan lima", "75")
+     *   HANYA JIKA kalimat tersebut TIDAK mengandung konteks ukuran fisik (BB/TB/LD/LP/PB/cm/kg/etalase).
+     */
+    private fun hasPriceOrPromoWords(text: String): String? {
+        for ((regex, label) in EXPLICIT_PRICE_PATTERNS) {
             if (regex.containsMatchIn(text)) return label
+        }
+        // Jika tidak ada kata ukuran (BB/LD/cm/kg/etalase), cek angka lisan/digit mencurigakan yang sering dipakai sebut harga
+        if (!SIZE_CONTEXT_REGEX.containsMatchIn(text)) {
+            val match = SPOKEN_OR_DIGIT_PRICE_NUM_REGEX.find(text)
+            if (match != null) {
+                val lower = text.lowercase()
+                val hasTransactionHint = listOf(
+                    "aja", "doang", "kak", "bunda", "say", "checkout", "cek out", "co ",
+                    "keranjang", "ambil", "beli", "murah", "dikasih", "kasih", "dapet", "dapat",
+                    "normal", "aslinya", "tadinya", "sekarang", "hari ini", "live"
+                ).any { it in lower }
+                if (hasTransactionHint) {
+                    return "indikasi harga lisan (${match.value})"
+                }
+            }
+        }
+        return null
+    }
+
+    private fun hasForbiddenWords(text: String, includeStandardExtras: Boolean = true): String? {
+        hasPriceOrPromoWords(text)?.let { return it }
+        if (includeStandardExtras) {
+            for ((regex, label) in EXTRA_STANDARD_FORBIDDEN_PATTERNS) {
+                if (regex.containsMatchIn(text)) return label
+            }
         }
         return null
     }
 
     private fun hasForbiddenCaptionWords(text: String): String? {
-        hasForbiddenWords(text)?.let { return it }
+        hasForbiddenWords(text, includeStandardExtras = true)?.let { return it }
         for ((regex, label) in CAPTION_FORBIDDEN_PATTERNS) {
             if (regex.containsMatchIn(text)) return label
         }
@@ -131,7 +188,7 @@ class AutoClipProcessor(
         }
         val isSingleSuperHook = settingsRepo.isAutoClipSingleModeEnabled
         val cutMode = settingsRepo.autoClipCutMode
-        val modeLabel = if (isSingleSuperHook) "Mode Tunggal (Super Hook • Tanpa Filter)" else "Mode Standar (Multi-Klip + Filter Kata)"
+        val modeLabel = if (isSingleSuperHook) "Mode Tunggal (Super Hook + Price Shield)" else "Mode Standar (Multi-Klip + Price Shield)"
         listener.onLog("[INFO] $modeLabel")
         listener.onLog("[INFO] API Slot: ${apiKeys.size} key | Pemotongan: ${cutMode.label}")
 
@@ -157,7 +214,7 @@ class AutoClipProcessor(
             val segments = transcribeWithGroqWhisper(apiKeys, audioFile, listener)
             listener.onLog("[2/5] Groq Whisper    [██████████] 100% OK (${segments.size} segmen kalimat)")
             for (seg in segments.take(6)) {
-                val bad = if (isSingleSuperHook) null else hasForbiddenWords(seg.text)
+                val bad = hasForbiddenWords(seg.text, includeStandardExtras = !isSingleSuperHook)
                 val tag = if (bad != null) " [TERLARANG:$bad]" else ""
                 listener.onLog(String.format(Locale.US, "   #%02d [%.1f-%.1fs]%s %s", seg.id, seg.start, seg.end, tag, seg.text))
             }
@@ -412,6 +469,7 @@ class AutoClipProcessor(
 
                 writeField("model", "whisper-large-v3-turbo")
                 writeField("language", "id")
+                writeField("prompt", WHISPER_LIVE_FASHION_PROMPT)
                 writeField("response_format", "verbose_json")
                 writeField("timestamp_granularities[]", "segment")
 
@@ -481,29 +539,39 @@ class AutoClipProcessor(
         ).distinct()
 
         val transcriptTxt = segments.joinToString("\n") { s ->
-            val bad = if (isSingleSuperHook) null else hasForbiddenWords(s.text)
+            val bad = hasForbiddenWords(s.text, includeStandardExtras = !isSingleSuperHook)
             val tag = if (bad != null) " [TERLARANG:$bad]" else ""
             String.format(Locale.US, "[%d] [%.2f-%.2f]%s %s", s.id, s.start, s.end, tag, s.text)
+        }
+
+        val priceShieldRules = buildString {
+            append("TUGAS DETEKSI HARGA KONTEKSTUAL (WAJIB):\n")
+            append("- Hasil transkrip Whisper mungkin mengandung salah ketik (typo), misal 'be be' = BB, 'el de' = LD, 'tuju pulu' = 70, 'cepek' = 100rb, 'gocap' = 50rb.\n")
+            append("- Perbaiki pemahaman maknanya, lalu periksa SETIAP segmen yang menyebut angka (digit maupun kata lisan tanpa 'ribu'/'rupiah'):\n")
+            append("  * AMAN: Jika angka merujuk ke BB (berat badan), TB (tinggi badan), LD (lingkar dada), LP, PB, cm, kg, ukuran/size, atau nomor etalase (misal 'BB 70', 'tujuh puluh kilo', 'LD seratus sepuluh', 'etalase nomor dua').\n")
+            append("  * BAHAYA HARGA: Jika angka merujuk ke HARGA, nominal uang, diskon, promo, cashback, voucher, tebus murah, atau penawaran biaya (meski TANPA kata 'ribu'/'rupiah', misal 'cuma tujuh puluh aja', 'dari sembilan puluh jadi enam lima', 'delapan lima udah dapet').\n")
+            append("- Masukkan semua ID segmen BAHAYA HARGA dan segmen bertanda [TERLARANG] ke array JSON \"price_segment_ids\":[...], dan JANGAN PERNAH memasukkan ID tersebut ke dalam \"clips\"!\n\n")
         }
 
         val prompt = if (isSingleSuperHook) {
             buildString {
                 append("Kamu adalah Editor Video TikTok Viral & Copywriter ahli retensi tinggi.\n")
                 append("Dari transkrip video berdurasi ~${videoDur.roundToInt()} detik di bawah ini, rancang HANYA 1 KLIP KOMPILASI SUPER HOOK TERBAIK (total durasi gabungan 35 hingga 50 detik).\n\n")
-                append("ATURAN MODE TUNGGAL (SUPER HOOK - TANPA FILTER KATA):\n")
+                append(priceShieldRules)
+                append("ATURAN MODE TUNGGAL (SUPER HOOK + PRICE SHIELD):\n")
                 append("1. FOKUS UTAMA ADALAH HOOK PALING MELEDAK: Pilih 1 bagian awal (part pertama) yang kalimatnya paling bikin orang penasaran / berhenti scroll.\n")
-                append("2. BEBAS POTONG-SAMBUNG (MULTI-PART): Kamu BISA menggabungkan 1 hingga 3 rentang segmen (`parts`) terbaik dari bagian mana pun di video untuk membuang jeda yang membosankan/bertele-tele dan langsung menyambung ke bagian review/demo paling menarik (urutan waktu segmen harus maju).\n")
-                append("3. TANPA FILTER KATA: Tidak ada larangan kata apa pun di video ini. Semua segmen bebas dipilih selama hook dan isinya sangat kuat.\n")
-                append("4. JUDUL HOOK (title): Buat 2-4 kata singkat yang menggambarkan inti hook klip tersebut (tanpa tanda baca, untuk nama file).\n")
-                append("5. CAPTION & HASHTAG (caption): Buat caption TikTok Affiliate yang menarik + baris baru berisi 5 hashtag relevan (termasuk #racuntiktok #ootdwanita #fyp).\n\n")
+                append("2. BEBAS POTONG-SAMBUNG (MULTI-PART): Kamu BISA menggabungkan 1 hingga 3 rentang segmen (`parts`) terbaik dari bagian mana pun di video untuk membuang jeda yang membosankan maupun membuang segmen BAHAYA HARGA (urutan waktu segmen harus maju).\n")
+                append("3. JUDUL HOOK (title): Buat 2-4 kata singkat yang menggambarkan inti hook klip tersebut (tanpa tanda baca, untuk nama file).\n")
+                append("4. CAPTION & HASHTAG (caption): Buat caption TikTok Affiliate yang menarik tanpa menyebut harga/promo/link/stok + baris baru berisi 5 hashtag relevan (termasuk #racuntiktok #ootdwanita #fyp).\n\n")
                 append("Kembalikan HANYA JSON valid dengan format berikut:\n")
-                append("{\"clips\":[{\"title\":\"Blouse Rayon Super Adem\",\"hook_quote\":\"kalimat hook pembuka\",\"caption\":\"Blouse Rayon Twill Premium! Bahan super adem, jatuh, dan nyaman dipakai harian maupun OOTD ✨ Langsung cek keranjang kuning ya!\\n#blouserayon #atasanwanita #racuntiktok #ootdwanita #fyp\",\"parts\":[{\"start_segment\":3,\"end_segment\":6},{\"start_segment\":10,\"end_segment\":16}]}]}\n\n")
+                append("{\"price_segment_ids\":[5,11],\"clips\":[{\"title\":\"Blouse Rayon Super Adem\",\"hook_quote\":\"kalimat hook pembuka\",\"caption\":\"Blouse Rayon Twill Premium! Bahan super adem, jatuh, dan nyaman dipakai harian maupun OOTD ✨ Langsung cek keranjang kuning ya!\\n#blouserayon #atasanwanita #racuntiktok #ootdwanita #fyp\",\"parts\":[{\"start_segment\":3,\"end_segment\":4},{\"start_segment\":6,\"end_segment\":10}]}]}\n\n")
                 append("TRANSKRIP:\n$transcriptTxt")
             }
         } else {
             buildString {
                 append("Kamu adalah Asisten Copywriter TikTok Affiliate khusus Fashion Wanita (gaya Racun TikTok) & editor video ahli retensi.\n")
                 append("Dari transkrip video berdurasi ~${videoDur.roundToInt()} detik di bawah ini, pilih 4 KANDIDAT TITIK HOOK TERBAIK untuk dipotong menjadi blok video berdurasi 35 hingga 50 detik (urutkan dari yang hook-nya paling kuat).\n\n")
+                append(priceShieldRules)
                 append("ATURAN WAJIB:\n")
                 append("1. POTONGAN UTUH MULUS: Setiap kandidat klip harus berupa 1 RENTANG SEGMEN BERURUTAN dimulai tepat dari kalimat HOOK TERKUAT agar orang berhenti scroll.\n")
                 append("2. JUDUL HOOK (title): Buat 2-4 kata singkat yang menggambarkan inti hook klip tersebut (tanpa tanda baca, untuk nama file).\n")
@@ -515,20 +583,21 @@ class AutoClipProcessor(
                 append("   - Total hashtag MAKSIMAL 5 buah tanpa spasi, WAJIB ada 1 hashtag spesifik nama/tipe pakaian (misal #onesetrayon, #blousewanita) serta wajib ada #racuntiktok dan #ootdwanita.\n")
                 append("   - LARANGAN KERAS DI CAPTION: Dilarang menyebut kata 'link', 'tautan', 'bio', 'stok tinggal...', 'stok terbatas', 'barang ready', 'ready stock', 'PO/pre-order', harga/nominal, diskon, promo, cashback, voucher, atau lokasi pengiriman.\n")
                 append("4. DURASI: Total durasi tiap klip di kisaran ${MIN_CLIP_SEC.roundToInt()} hingga ${MAX_CLIP_SEC.roundToInt()} detik.\n")
-                append("5. LARANGAN MUTLAK VIDEO: JANGAN PERNAH memilih segmen yang ditandai [TERLARANG] atau yang menyebut: harga/nominal rupiah, diskon, promo, cashback, voucher, sale, atau lokasi/kota asal pengiriman.\n")
+                append("5. LARANGAN MUTLAK VIDEO: JANGAN PERNAH memilih segmen di \"price_segment_ids\", yang ditandai [TERLARANG], atau yang menyebut: harga/nominal rupiah, diskon, promo, cashback, voucher, sale, atau lokasi/kota asal pengiriman.\n")
                 append("6. Pastikan 2 kandidat teratas tidak menggunakan nomor segmen yang sama.\n\n")
                 append("Kembalikan HANYA JSON valid dengan format berikut:\n")
-                append("{\"clips\":[{\"title\":\"Blouse Rayon Twill Adem\",\"hook_quote\":\"kalimat hook\",\"caption\":\"Blouse Rayon Twill Premium! Bahan super adem, jatuh, dan anti kusut dengan detail kerah lipat manis, tampilan Casual Chic dan Flowy, Nyaman Dipakai ngantor maupun hangout OOTD ✨ Langsung cek keranjang kuning ya!\\n#blouserayon #atasanwanita #racuntiktok #ootdwanita #fyp\",\"parts\":[{\"start_segment\":2,\"end_segment\":12}]}]}\n\n")
+                append("{\"price_segment_ids\":[5],\"clips\":[{\"title\":\"Blouse Rayon Twill Adem\",\"hook_quote\":\"kalimat hook\",\"caption\":\"Blouse Rayon Twill Premium! Bahan super adem, jatuh, dan anti kusut dengan detail kerah lipat manis, tampilan Casual Chic dan Flowy, Nyaman Dipakai ngantor maupun hangout OOTD ✨ Langsung cek keranjang kuning ya!\\n#blouserayon #atasanwanita #racuntiktok #ootdwanita #fyp\",\"parts\":[{\"start_segment\":2,\"end_segment\":4}]}]}\n\n")
                 append("TRANSKRIP:\n$transcriptTxt")
             }
         }
 
         var rawClipsJson = JSONArray()
+        val aiPriceIds = mutableSetOf<Int>()
         for (candidateModel in fallbackModels) {
             try {
                 val reqJson = JSONObject().apply {
                     put("model", candidateModel)
-                    put("temperature", 0.25)
+                    put("temperature", 0.2)
                     put("max_completion_tokens", 4096)
                     put("response_format", JSONObject().put("type", "json_object"))
                     val msgs = JSONArray()
@@ -537,7 +606,7 @@ class AutoClipProcessor(
                     put("messages", msgs)
                 }
 
-                rawClipsJson = executeWithRollingKeys(
+                val parsedObj = executeWithRollingKeys(
                     apiKeys = apiKeys,
                     listener = listener,
                     onKeySwitch = { from, to, reason ->
@@ -576,10 +645,20 @@ class AutoClipProcessor(
                         content = content.replace(Regex("^```(?:json)?\\s*", RegexOption.IGNORE_CASE), "")
                             .replace(Regex("\\s*```$"), "")
                     }
-                    JSONObject(content).optJSONArray("clips") ?: JSONArray()
+                    JSONObject(content)
                 }
+
+                val clipsArr = parsedObj.optJSONArray("clips") ?: JSONArray()
+                val priceArr = parsedObj.optJSONArray("price_segment_ids")
+                if (priceArr != null) {
+                    for (i in 0 until priceArr.length()) {
+                        val id = priceArr.optInt(i, -1)
+                        if (id > 0) aiPriceIds.add(id)
+                    }
+                }
+                rawClipsJson = clipsArr
                 if (rawClipsJson.length() > 0) {
-                    listener.onLog("  -> Model LLM aktif: $candidateModel (${rawClipsJson.length()} kandidat hook)")
+                    listener.onLog("  -> Model LLM aktif: $candidateModel (${rawClipsJson.length()} kandidat hook, ${aiPriceIds.size} segmen harga ditandai)")
                     break
                 }
             } catch (e: Exception) {
@@ -587,21 +666,34 @@ class AutoClipProcessor(
             }
         }
 
-        if (isSingleSuperHook) {
-            return buildSingleSuperHookClip(segments, rawClipsJson, listener)
+        // Gabungkan deteksi Lapis 1 (Regex Konteks) + Lapis 2 (Qwen Semantic Price Audit)
+        val blockedSegmentIds = mutableSetOf<Int>()
+        blockedSegmentIds.addAll(aiPriceIds)
+        for (seg in segments) {
+            if (hasForbiddenWords(seg.text, includeStandardExtras = !isSingleSuperHook) != null) {
+                blockedSegmentIds.add(seg.id)
+            }
         }
-        return buildValidatedClipsFromSegments(segments, rawClipsJson, listener)
+        if (blockedSegmentIds.isNotEmpty()) {
+            listener.onLog("  [PRICE SHIELD] Memblokir ${blockedSegmentIds.size} segmen harga/terlarang (ID: ${blockedSegmentIds.sorted().joinToString(",")}) + margin ${PRICE_SAFETY_MARGIN_SEC}s")
+        }
+
+        if (isSingleSuperHook) {
+            return buildSingleSuperHookClip(segments, rawClipsJson, blockedSegmentIds, listener)
+        }
+        return buildValidatedClipsFromSegments(segments, rawClipsJson, blockedSegmentIds, listener)
     }
 
     /**
-     * Mode Tunggal (Super Hook):
+     * Mode Tunggal (Super Hook + Price Shield):
      * - Output HANYA 1 Klip.
-     * - Tanpa filter kata terlarang.
      * - Mendukung multi-part (potong-gabung beberapa bagian hook & highlight terbaik dari Qwen).
+     * - Segmen harga/terlarang dipotong paksa (excised) dengan margin keamanan 0.25 detik!
      */
     private fun buildSingleSuperHookClip(
         segments: List<TranscriptSegment>,
         rawClips: JSONArray,
+        blockedSegmentIds: Set<Int>,
         listener: ProgressListener
     ): List<ValidatedClip> {
         val byId = segments.associateBy { it.id }
@@ -612,73 +704,119 @@ class AutoClipProcessor(
         val rawParts = chosenRaw?.optJSONArray("parts")
         val ranges = mutableListOf<TimeRange>()
         var totalDur = 0.0
-        var firstSid = minId
+        var firstSid = -1
+
+        fun appendSafeSegmentRange(sId: Int, eId: Int) {
+            var curSt: Double? = null
+            var curEn: Double? = null
+            var curStartSid = -1
+            for (sid in sId..eId) {
+                val seg = byId[sid] ?: continue
+                if (sid in blockedSegmentIds) {
+                    if (curSt != null && curEn != null) {
+                        val safeEn = (curEn - PRICE_SAFETY_MARGIN_SEC).coerceAtLeast(curSt)
+                        if (safeEn > curSt + 0.8) {
+                            ranges.add(TimeRange(curSt, safeEn))
+                            totalDur += (safeEn - curSt)
+                            if (firstSid < 0) firstSid = curStartSid
+                        }
+                    }
+                    curSt = null
+                    curEn = null
+                    curStartSid = -1
+                    continue
+                }
+                val prevBlocked = (sid - 1) in blockedSegmentIds
+                val segStart = if (prevBlocked) (seg.start + PRICE_SAFETY_MARGIN_SEC).coerceAtMost(seg.end) else seg.start
+                if (seg.end <= segStart + 0.3) continue
+
+                if (curSt == null) {
+                    curSt = segStart
+                    curEn = seg.end
+                    curStartSid = sid
+                } else {
+                    curEn = seg.end
+                }
+            }
+            if (curSt != null && curEn != null) {
+                val nextBlocked = (eId + 1) in blockedSegmentIds
+                val safeEn = if (nextBlocked) (curEn - PRICE_SAFETY_MARGIN_SEC).coerceAtLeast(curSt) else curEn
+                if (safeEn > curSt + 0.8) {
+                    ranges.add(TimeRange(curSt, safeEn))
+                    totalDur += (safeEn - curSt)
+                    if (firstSid < 0) firstSid = curStartSid
+                }
+            }
+        }
 
         if (rawParts != null && rawParts.length() > 0) {
-            var lastEndSec = -1.0
+            var lastEndSid = 0
             for (i in 0 until rawParts.length()) {
                 val p = rawParts.optJSONObject(i) ?: continue
-                val sId = p.optInt("start_segment", -1).coerceIn(minId, maxId)
+                val sId = p.optInt("start_segment", -1).coerceIn(minId, maxId).coerceAtLeast(lastEndSid + 1)
                 val eId = p.optInt("end_segment", sId).coerceIn(sId, maxId)
-                if (i == 0) firstSid = sId
-
-                val stSeg = byId[sId] ?: continue
-                val enSeg = byId[eId] ?: stSeg
-                val stSec = stSeg.start.coerceAtLeast(if (lastEndSec >= 0.0) lastEndSec else 0.0)
-                val enSec = enSeg.end
-
-                if (enSec > stSec + 1.0) {
-                    if (ranges.isNotEmpty() && (stSec - ranges.last().end) <= 1.2) {
-                        // Gabungkan jika jarak antar part sangat dekat (<= 1.2 detik)
-                        val prev = ranges.removeAt(ranges.lastIndex)
-                        totalDur -= (prev.end - prev.start)
-                        val merged = TimeRange(prev.start, enSec)
-                        ranges.add(merged)
-                        totalDur += (merged.end - merged.start)
-                    } else {
-                        ranges.add(TimeRange(stSec, enSec))
-                        totalDur += (enSec - stSec)
-                    }
-                    lastEndSec = enSec
+                if (sId <= maxId) {
+                    appendSafeSegmentRange(sId, eId)
+                    lastEndSid = eId
                 }
                 if (totalDur >= MAX_CLIP_SEC) break
             }
         }
 
-        // Jika total durasi dari parts Qwen masih terlalu pendek (< 25 detik) dan video cukup panjang,
-        // tambahkan segmen lanjutan secara otomatis sampai ~38-45 detik
+        // Jika total durasi dari parts Qwen masih terlalu pendek (< 25 detik), tambah segmen aman berikutnya
         if (totalDur < 25.0 && segments.isNotEmpty()) {
-            val lastTime = ranges.lastOrNull()?.end ?: byId[firstSid]?.start ?: 0.0
+            val lastTime = ranges.lastOrNull()?.end ?: 0.0
             for (seg in segments) {
+                if (seg.id in blockedSegmentIds) continue
                 if (seg.start >= lastTime && totalDur < 40.0) {
-                    if (ranges.isEmpty()) {
-                        ranges.add(TimeRange(seg.start, seg.end))
-                        totalDur += (seg.end - seg.start)
-                    } else {
+                    val prevBlocked = (seg.id - 1) in blockedSegmentIds
+                    val nextBlocked = (seg.id + 1) in blockedSegmentIds
+                    val sSt = if (prevBlocked) (seg.start + PRICE_SAFETY_MARGIN_SEC).coerceAtMost(seg.end) else seg.start
+                    val sEn = if (nextBlocked) (seg.end - PRICE_SAFETY_MARGIN_SEC).coerceAtLeast(sSt) else seg.end
+                    if (sEn <= sSt + 0.5) continue
+
+                    if (firstSid < 0) firstSid = seg.id
+                    if (ranges.isNotEmpty() && !prevBlocked && (sSt - ranges.last().end) <= 1.2) {
                         val prev = ranges.removeAt(ranges.lastIndex)
                         totalDur -= (prev.end - prev.start)
-                        val expandedEnd = seg.end
-                        ranges.add(TimeRange(prev.start, expandedEnd))
-                        totalDur += (expandedEnd - prev.start)
+                        ranges.add(TimeRange(prev.start, sEn))
+                        totalDur += (sEn - prev.start)
+                    } else {
+                        ranges.add(TimeRange(sSt, sEn))
+                        totalDur += (sEn - sSt)
                     }
                 }
             }
         }
 
-        if (ranges.isEmpty() && segments.isNotEmpty()) {
-            val st = segments.first().start
-            val en = segments.last().end.coerceAtMost(st + 45.0).coerceAtLeast(st + 1.0)
-            ranges.add(TimeRange(st, en))
-            totalDur = en - st
+        if (ranges.isEmpty()) {
+            val cleanSegs = segments.filter { it.id !in blockedSegmentIds }
+            require(cleanSegs.isNotEmpty()) {
+                "Seluruh segmen video mengandung penyebutan harga/kata terlarang."
+            }
+            for (seg in cleanSegs) {
+                if (totalDur >= 45.0) break
+                if (firstSid < 0) firstSid = seg.id
+                if (ranges.isNotEmpty() && (seg.start - ranges.last().end) <= 1.2) {
+                    val prev = ranges.removeAt(ranges.lastIndex)
+                    totalDur -= (prev.end - prev.start)
+                    ranges.add(TimeRange(prev.start, seg.end))
+                    totalDur += (seg.end - prev.start)
+                } else {
+                    ranges.add(TimeRange(seg.start, seg.end))
+                    totalDur += (seg.end - seg.start)
+                }
+            }
         }
 
+        if (firstSid < 0) firstSid = minId
         val firstSegTxt = byId[firstSid]?.text?.trim() ?: segments.first().text.trim()
         val fallbackTitle = firstSegTxt.split(Regex("\\s+")).take(4).joinToString(" ").ifBlank { "Super Hook Clip" }
         val titleClean = chosenRaw?.optString("title", "")?.trim()?.ifBlank { fallbackTitle } ?: fallbackTitle
         val hookQ = chosenRaw?.optString("hook_quote", "")?.trim()?.ifBlank { firstSegTxt } ?: firstSegTxt
         var rawCap = chosenRaw?.optString("caption", "")?.trim() ?: ""
 
-        if (rawCap.isBlank()) {
+        if (rawCap.isBlank() || hasForbiddenCaptionWords(rawCap) != null) {
             var slugTag = "#" + titleClean.lowercase().replace(Regex("[^a-z0-9]"), "")
             if (slugTag.length < 4) slugTag = "#fashionwanita"
             rawCap = "$titleClean! Bahan adem, jatuh, dan nyaman dipakai seharian dengan tampilan Casual Chic dan Flowy, " +
@@ -686,7 +824,7 @@ class AutoClipProcessor(
                     "$slugTag #racuntiktok #ootdwanita #outfitwanita #fyp"
         }
 
-        listener.onLog("  [SINGLE MODE] 1 Klip Super Hook (${ranges.size} part gabungan, total ${String.format(Locale.US, "%.1f", totalDur)}d)")
+        listener.onLog("  [SINGLE MODE] 1 Klip Super Hook (${ranges.size} part aman, total ${String.format(Locale.US, "%.1f", totalDur)}d)")
         return listOf(
             ValidatedClip(
                 title = titleClean,
@@ -733,6 +871,7 @@ class AutoClipProcessor(
     private fun buildValidatedClipsFromSegments(
         segments: List<TranscriptSegment>,
         rawClips: JSONArray,
+        blockedSegmentIds: Set<Int>,
         listener: ProgressListener
     ): List<ValidatedClip> {
         val byId = segments.associateBy { it.id }
@@ -758,8 +897,7 @@ class AutoClipProcessor(
         }
 
         fun buildCandidateFromSid(startSid: Int, targetMax: Double): CandidateBlock? {
-            val startSeg = byId[startSid] ?: return null
-            if (hasForbiddenWords(startSeg.text) != null) return null
+            if (startSid in blockedSegmentIds || byId[startSid] == null) return null
 
             val ranges = mutableListOf<TimeRange>()
             val usedSids = mutableListOf<Int>()
@@ -770,11 +908,14 @@ class AutoClipProcessor(
 
             for (sid in startSid..maxId) {
                 val seg = byId[sid] ?: continue
-                if (hasForbiddenWords(seg.text) != null) {
-                    if (curSt != null && curEn != null && (curEn - curSt) >= MIN_SUB_PART_SEC) {
-                        ranges.add(TimeRange(curSt, curEn))
-                        usedSids.addAll(curChunkSids)
-                        totalD += (curEn - curSt)
+                if (sid in blockedSegmentIds) {
+                    if (curSt != null && curEn != null) {
+                        val safeEn = (curEn - PRICE_SAFETY_MARGIN_SEC).coerceAtLeast(curSt)
+                        if ((safeEn - curSt) >= MIN_SUB_PART_SEC) {
+                            ranges.add(TimeRange(curSt, safeEn))
+                            usedSids.addAll(curChunkSids)
+                            totalD += (safeEn - curSt)
+                        }
                     }
                     curSt = null
                     curEn = null
@@ -783,8 +924,11 @@ class AutoClipProcessor(
                     continue
                 }
 
-                val sSt = seg.start
+                val prevBlocked = (sid - 1) in blockedSegmentIds
+                val sSt = if (prevBlocked) (seg.start + PRICE_SAFETY_MARGIN_SEC).coerceAtMost(seg.end) else seg.start
                 val sEn = seg.end
+                if (sEn <= sSt + 0.3) continue
+
                 if (curSt == null) {
                     curSt = sSt
                     curEn = sEn
@@ -796,10 +940,15 @@ class AutoClipProcessor(
                 }
             }
 
-            if (curSt != null && curEn != null && (curEn - curSt) >= MIN_SUB_PART_SEC && ranges.size < 3) {
-                ranges.add(TimeRange(curSt, curEn))
-                usedSids.addAll(curChunkSids)
-                totalD += (curEn - curSt)
+            if (curSt != null && curEn != null && ranges.size < 3) {
+                val lastSid = curChunkSids.lastOrNull() ?: maxId
+                val nextBlocked = (lastSid + 1) in blockedSegmentIds
+                val safeEn = if (nextBlocked) (curEn - PRICE_SAFETY_MARGIN_SEC).coerceAtLeast(curSt) else curEn
+                if ((safeEn - curSt) >= MIN_SUB_PART_SEC) {
+                    ranges.add(TimeRange(curSt, safeEn))
+                    usedSids.addAll(curChunkSids)
+                    totalD += (safeEn - curSt)
+                }
             }
 
             if (totalD >= MIN_TOTAL_CLIP_SEC && usedSids.isNotEmpty()) {
@@ -829,7 +978,7 @@ class AutoClipProcessor(
         // Jika durasi rekaman di bawah 28 detik (misal video tes singkat), tetap buat 1 klip fallback dari segmen bersih
         if (candidateClips.isEmpty()) {
             listener.onLog("  [INFO] Durasi bersih < 28d, mengaktifkan mode Fallback 1 Klip...")
-            val cleanSegs = segments.filter { hasForbiddenWords(it.text) == null }
+            val cleanSegs = segments.filter { it.id !in blockedSegmentIds }
             if (cleanSegs.isNotEmpty()) {
                 val st = cleanSegs.first().start
                 val en = cleanSegs.last().end.coerceAtLeast(st + 1.0)

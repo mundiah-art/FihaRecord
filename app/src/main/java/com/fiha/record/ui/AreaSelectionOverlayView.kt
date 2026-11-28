@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -17,9 +16,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fiha.record.model.AspectRatioOption
@@ -46,6 +48,10 @@ fun AreaSelectionOverlayView(
 
     var offsetX by remember { mutableStateOf(0f) }
     var offsetY by remember { mutableStateOf(((screenHeightPx - boxHeightPx) / 2f).coerceAtLeast(0f)) }
+
+    // Menyimpan koordinat fisik layar (termasuk offset status bar) agar crop 100% akurat
+    var actualScreenPos by remember { mutableStateOf(Offset.Zero) }
+    var actualSizePx by remember { mutableStateOf(IntSize.Zero) }
 
     fun clampBounds() {
         val maxW = screenWidthPx
@@ -92,6 +98,10 @@ fun AreaSelectionOverlayView(
                     width = with(density) { boxWidthPx.toDp() },
                     height = with(density) { boxHeightPx.toDp() }
                 )
+                .onGloballyPositioned { coords ->
+                    actualScreenPos = coords.positionOnScreen()
+                    actualSizePx = coords.size
+                }
                 .border(1.5.dp, redColor, RoundedCornerShape(4.dp))
                 .background(Color.Transparent)
                 // Gesture drag di tengah kotak untuk menggeser posisi
@@ -251,12 +261,11 @@ fun AreaSelectionOverlayView(
 
                 Button(
                     onClick = {
-                        onStartRecordingArea(
-                            offsetX.toInt(),
-                            offsetY.toInt(),
-                            boxWidthPx.toInt(),
-                            boxHeightPx.toInt()
-                        )
+                        val finalX = if (actualSizePx.width > 0) actualScreenPos.x.roundToInt() else offsetX.roundToInt()
+                        val finalY = if (actualSizePx.height > 0) actualScreenPos.y.roundToInt() else offsetY.roundToInt()
+                        val finalW = if (actualSizePx.width > 0) actualSizePx.width else boxWidthPx.roundToInt()
+                        val finalH = if (actualSizePx.height > 0) actualSizePx.height else boxHeightPx.roundToInt()
+                        onStartRecordingArea(finalX, finalY, finalW, finalH)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = redColor),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp)

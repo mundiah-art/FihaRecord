@@ -36,6 +36,7 @@ import com.fiha.record.ui.BubbleEdge
 import com.fiha.record.ui.CapturePermissionActivity
 import com.fiha.record.ui.ExpandedMenuWindowView
 import com.fiha.record.ui.MainBubbleWindowView
+import com.fiha.record.util.GlScreenCropper
 import java.io.File
 import java.io.FileInputStream
 import java.text.SimpleDateFormat
@@ -79,7 +80,15 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var mediaRecorder: MediaRecorder? = null
+    private var glCropper: GlScreenCropper? = null
     private var currentOutputFile: File? = null
+
+    // Koordinat area yang dipilih pengguna (null jika belum memilih / full screen)
+    private var selectedCropX: Int = 0
+    private var selectedCropY: Int = 0
+    private var selectedCropW: Int = 0
+    private var selectedCropH: Int = 0
+    private var hasCustomArea: Boolean = false
 
     private var isRecording by mutableStateOf(false)
     private var recordingDurationSeconds by mutableLongStateOf(0L)
@@ -146,10 +155,6 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         return START_STICKY
     }
 
-    /**
-     * Menghitung jarak dari titik tengah bulatan ke 4 sisi tepi layar (Left, Right, Top, Bottom)
-     * agar deteksi sisi bawah & kanan 100% akurat dan tidak tumpang tindih!
-     */
     private fun detectEdge(x: Int, y: Int, w: Int, h: Int): BubbleEdge {
         val bubbleSize = dpToPx(36f)
         val maxX = (w - bubbleSize).coerceAtLeast(1)
@@ -158,7 +163,6 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         val distLeft = x.coerceAtLeast(0)
         val distRight = (maxX - x).coerceAtLeast(0)
         val distTop = y.coerceAtLeast(0)
-        // Beri toleransi 48dp untuk navigation bar / status bar di bagian bawah layar
         val distBottom = (maxY - dpToPx(48f) - y).coerceAtLeast(0)
 
         val minDist = minOf(distLeft, distRight, distTop, distBottom)
@@ -175,11 +179,6 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         return (dp * density).roundToInt()
     }
 
-    /**
-     * Efek Magnet (Snap to Nearest Edge):
-     * Saat jari dilepas setelah menggeser bubble, otomatis meluncur menempel ke tepi terdekat
-     * (Kiri, Kanan, Atas, atau Bawah).
-     */
     private fun snapToNearestEdge() {
         val view = mainBubbleView ?: return
         snapAnimator?.cancel()
@@ -191,7 +190,6 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
         val bubbleSize = dpToPx(36f)
         val margin = dpToPx(6f)
-        // Margin bawah ekstra agar tidak tertabrak gesture bar bawah HyperOS
         val bottomMargin = dpToPx(36f)
 
         val startX = mainBubbleParams.x
@@ -299,19 +297,11 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         windowManager.addView(mainBubbleView, mainBubbleParams)
     }
 
-    /**
-     * Menampilkan Menu Expand di WindowManager KEDUA yang terpisah sepenuhnya dari bulatan utama!
-     * Mengambil posisi layar aktual (getLocationOnScreen) agar di sisi bawah pun tidak pernah tumpang tindih!
-     */
     private fun showMenuPopupWindow() {
         if (menuPopupView != null || isRecording) return
 
         val metrics = DisplayMetrics()
         windowManager.defaultDisplay.getRealMetrics(metrics)
-
-        // Gunakan posisi layar riil dari mainBubbleView untuk menghindari selisih offset status bar
-        val loc = IntArray(2)
-        mainBubbleView?.getLocationOnScreen(loc)
 
         val bx = mainBubbleParams.x
         val by = mainBubbleParams.y
@@ -342,7 +332,6 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                 Pair(mx, my)
             }
             BubbleEdge.BOTTOM -> {
-                // Pastikan muncul di ATAS bulatan dengan jarak aman (bubbleSize + gap) agar tidak tumpang tindih!
                 val mx = (bx + (bubbleSize - menuHorizWidth) / 2).coerceIn(dpToPx(8f), metrics.widthPixels - menuHorizWidth - dpToPx(8f))
                 val my = (by - menuHorizHeight - gap).coerceAtLeast(dpToPx(8f))
                 Pair(mx, my)
@@ -413,6 +402,13 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                 AreaSelectionOverlayView(
                     onDismiss = { hideAreaSelectionOverlay() },
                     onStartRecordingArea = { x, y, w, h ->
+                        // Simpan koordinat area yang dipilih pengguna!
+                        selectedCropX = x
+                        selectedCropY = y
+                        selectedCropW = w
+                        selectedCropH = h
+                        hasCustomArea = true
+
                         hideAreaSelectionOverlay()
                         val permIntent = Intent(this@FloatingOverlayService, CapturePermissionActivity::class.java).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -447,8 +443,29 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             val metrics = DisplayMetrics()
             windowManager.defaultDisplay.getRealMetrics(metrics)
 
-            val captureWidth = (metrics.widthPixels / 2) * 2
-            val captureHeight = (metrics.heightPixels / 2) * 2
+            val fullWidth = (metrics.widthPixels / 2) * 2
+            val fullHeight = (metrics.heightPixels / 2) * 2
+
+            // Hitung dimensi & koordinat area yang akan direkam (wajib kelipatan 2 untuk encoder H.264)
+            val cropX: Int
+            val cropY: Int
+            val videoWidth: Int
+            val videoHeight: Int
+
+            if (hasCustomArea && selectedCropW >= 100 && selectedCropH >= 100) {
+                cropX = selectedCropX.coerceIn(0, fullWidth - 100)
+                cropY = selectedCropY.coerceIn(0, fullHeight - 100)
+                val rawW = selectedCropW.coerceAtMost(fullWidth - cropX)
+                val rawH = selectedCropH.coerceAtMost(fullHeight - cropY)
+                // Bulatkan ke kelipatan 16 terdekat (minimal kelipatan 2) agar semua hardware H.264 encoder kompatibel
+                videoWidth = ((rawW / 16) * 16).coerceAtLeast(160)
+                videoHeight = ((rawH / 16) * 16).coerceAtLeast(160)
+            } else {
+                cropX = 0
+                cropY = 0
+                videoWidth = fullWidth
+                videoHeight = fullHeight
+            }
 
             val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
             val tempFile = File(cacheDir, "temp_FihaRecord_$timeStamp.mp4")
@@ -464,24 +481,40 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             recorder.setOutputFile(tempFile.absolutePath)
-            recorder.setVideoSize(captureWidth, captureHeight)
+            recorder.setVideoSize(videoWidth, videoHeight)
             recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
             recorder.setVideoEncodingBitRate(6 * 1000 * 1000)
             recorder.setVideoFrameRate(30)
             recorder.prepare()
             mediaRecorder = recorder
 
+            val targetSurface = if (hasCustomArea && (videoWidth != fullWidth || videoHeight != fullHeight)) {
+                // Gunakan OpenGL Hardware Cropper untuk memotong area layar secara real-time!
+                val cropper = GlScreenCropper(
+                    fullWidth = fullWidth,
+                    fullHeight = fullHeight,
+                    cropX = cropX,
+                    cropY = cropY,
+                    cropW = videoWidth,
+                    cropH = videoHeight,
+                    encoderSurface = recorder.surface
+                )
+                glCropper = cropper
+                cropper.inputSurface ?: recorder.surface
+            } else {
+                recorder.surface
+            }
+
             virtualDisplay = proj.createVirtualDisplay(
                 "FihaRecordDisplay",
-                captureWidth, captureHeight, metrics.densityDpi,
+                fullWidth, fullHeight, metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                recorder.surface, null, null
+                targetSurface, null, null
             )
 
             recorder.start()
             isRecording = true
             startTimer()
-            // Tanpa Toast saat mulai merekam agar hasil video bersih dari tulisan Toast!
         } catch (e: Throwable) {
             e.printStackTrace()
             val err = e.message ?: e.javaClass.simpleName
@@ -513,15 +546,19 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     private fun stopCapture() {
         if (!isRecording && mediaRecorder == null) return
         stopTimer()
+
+        virtualDisplay?.release()
+        virtualDisplay = null
+
+        glCropper?.release()
+        glCropper = null
+
         try {
             mediaRecorder?.stop()
             mediaRecorder?.reset()
         } catch (_: Exception) {}
         mediaRecorder?.release()
         mediaRecorder = null
-
-        virtualDisplay?.release()
-        virtualDisplay = null
 
         mediaProjection?.stop()
         mediaProjection = null

@@ -606,6 +606,8 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             val vDisplayWidth = if (hasCustomArea) fullWidth else videoWidth
             val vDisplayHeight = if (hasCustomArea) fullHeight else videoHeight
 
+            recorder.start()
+
             virtualDisplay = proj.createVirtualDisplay(
                 "FihaRecordDisplay",
                 vDisplayWidth, vDisplayHeight, metrics.densityDpi,
@@ -613,7 +615,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                 targetSurface, null, null
             )
 
-            recorder.start()
+            recorder.requestImmediateSyncFrame()
             isRecording = true
             startTimer()
         } catch (e: Throwable) {

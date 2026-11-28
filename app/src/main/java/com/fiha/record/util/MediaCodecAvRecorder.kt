@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.media.*
 import android.media.projection.MediaProjection
 import android.os.Build
+import android.os.Bundle
 import android.view.Surface
 import com.fiha.record.data.AudioSourceMode
 import java.io.File
@@ -36,6 +37,19 @@ class MediaCodecAvRecorder(
     private var videoTrackIndex = -1
     private var audioTrackIndex = -1
     private var activeAudioCapture = false
+
+    // Shared timeline anchor (microseconds) so Video Frame 0 and Audio Sample 0 are 100% locked
+    private var basePtsUs: Long = -1L
+    private var firstVideoKeyframeWritten = false
+    private var lastVideoPtsUs: Long = -1L
+    private var lastAudioPtsUs: Long = -1L
+
+    private class PendingPacket(
+        val isVideo: Boolean,
+        val data: ByteBuffer,
+        val info: MediaCodec.BufferInfo
+    )
+    private val pendingPackets = ArrayList<PendingPacket>()
 
     private var videoThread: Thread? = null
     private var audioThread: Thread? = null
@@ -145,6 +159,9 @@ class MediaCodecAvRecorder(
         isRunning.set(true)
         videoEncoder?.start()
 
+        // Force instant keyframe on start so second 0 doesn't lag
+        requestImmediateSyncFrame()
+
         if (activeAudioCapture) {
             audioEncoder?.start()
             try { micRecord?.startRecording() } catch (_: Exception) {}
@@ -155,6 +172,15 @@ class MediaCodecAvRecorder(
         if (activeAudioCapture) {
             audioThread = Thread({ pumpAndDrainAudioLoop() }, "FihaAudioLoop").apply { start() }
         }
+    }
+
+    fun requestImmediateSyncFrame() {
+        try {
+            val params = Bundle().apply {
+                putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+            }
+            videoEncoder?.setParameters(params)
+        } catch (_: Exception) {}
     }
 
     private fun drainVideoLoop() {
@@ -183,7 +209,9 @@ class MediaCodecAvRecorder(
         val micBuffer = ByteArray(chunkBytes)
         val internalBuffer = ByteArray(chunkBytes)
         val mixedBuffer = ByteArray(chunkBytes)
-        var startPtsUs = -1L
+
+        var anchorAudioStartUs = -1L
+        var totalSamplesQueued = 0L
 
         while (isRunning.get()) {
             var readBytes = 0
@@ -215,15 +243,25 @@ class MediaCodecAvRecorder(
             }
 
             if (readBytes > 0) {
+                val readFinishedUs = System.nanoTime() / 1000L
+                val samplesInChunk = (readBytes / 2).toLong() // 16-bit mono = 2 bytes per sample
+                val chunkDurationUs = (samplesInChunk * 1_000_000L) / SAMPLE_RATE
+
+                // AudioRecord.read() blocks UNTIL the chunk is full, so the first sample of this chunk
+                // was actually captured (readFinishedUs - chunkDurationUs) ago!
+                if (anchorAudioStartUs < 0L) {
+                    anchorAudioStartUs = readFinishedUs - chunkDurationUs
+                }
+                val chunkPtsUs = anchorAudioStartUs + ((totalSamplesQueued * 1_000_000L) / SAMPLE_RATE)
+                totalSamplesQueued += samplesInChunk
+
                 try {
                     val inIdx = codec.dequeueInputBuffer(10_000)
                     if (inIdx >= 0) {
                         val inBuf = codec.getInputBuffer(inIdx)
                         inBuf?.clear()
                         inBuf?.put(mixedBuffer, 0, readBytes)
-                        val nowUs = System.nanoTime() / 1000L
-                        if (startPtsUs < 0) startPtsUs = nowUs
-                        codec.queueInputBuffer(inIdx, 0, readBytes, nowUs, 0)
+                        codec.queueInputBuffer(inIdx, 0, readBytes, chunkPtsUs, 0)
                     }
                 } catch (_: Exception) {}
             }
@@ -235,11 +273,16 @@ class MediaCodecAvRecorder(
         try {
             val inIdx = codec.dequeueInputBuffer(10_000)
             if (inIdx >= 0) {
+                val eosPtsUs = if (anchorAudioStartUs >= 0L) {
+                    anchorAudioStartUs + ((totalSamplesQueued * 1_000_000L) / SAMPLE_RATE)
+                } else {
+                    System.nanoTime() / 1000L
+                }
                 codec.queueInputBuffer(
                     inIdx,
                     0,
                     0,
-                    System.nanoTime() / 1000L,
+                    eosPtsUs,
                     MediaCodec.BUFFER_FLAG_END_OF_STREAM
                 )
             }
@@ -277,14 +320,31 @@ class MediaCodecAvRecorder(
                     (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
                 ) {
                     synchronized(muxerLock) {
-                        if (muxerStarted) {
-                            val trackIdx = if (isVideo) videoTrackIndex else audioTrackIndex
-                            if (trackIdx >= 0) {
+                        // Establish basePtsUs exclusively from the FIRST VIDEO KEYFRAME
+                        // so video starts smoothly at 0.00s and audio aligns with that exact moment
+                        if (isVideo && basePtsUs < 0L) {
+                            val isKeyFrame = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_SYNC_FRAME) != 0
+                            if (isKeyFrame || !activeAudioCapture) {
+                                basePtsUs = bufferInfo.presentationTimeUs
+                                firstVideoKeyframeWritten = true
+                            }
+                        }
+
+                        if (muxerStarted && basePtsUs >= 0L) {
+                            writeNormalizedSampleLocked(isVideo, encodedData, bufferInfo)
+                        } else if (!isVideo || (bufferInfo.flags and MediaCodec.BUFFER_FLAG_SYNC_FRAME) != 0) {
+                            // Queue packet in memory while waiting for the other track or first video keyframe
+                            if (pendingPackets.size < 180) {
                                 encodedData.position(bufferInfo.offset)
                                 encodedData.limit(bufferInfo.offset + bufferInfo.size)
-                                try {
-                                    muxer?.writeSampleData(trackIdx, encodedData, bufferInfo)
-                                } catch (_: Exception) {}
+                                val copyBuf = ByteBuffer.allocate(bufferInfo.size)
+                                copyBuf.put(encodedData)
+                                copyBuf.flip()
+
+                                val copyInfo = MediaCodec.BufferInfo().apply {
+                                    set(0, bufferInfo.size, bufferInfo.presentationTimeUs, bufferInfo.flags)
+                                }
+                                pendingPackets.add(PendingPacket(isVideo, copyBuf, copyInfo))
                             }
                         }
                     }
@@ -310,6 +370,80 @@ class MediaCodecAvRecorder(
             try {
                 muxer?.start()
                 muxerStarted = true
+                flushPendingPacketsLocked()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun flushPendingPacketsLocked() {
+        if (!muxerStarted || pendingPackets.isEmpty()) return
+
+        // Find the first video keyframe in pending packets if basePtsUs isn't set yet
+        if (basePtsUs < 0L) {
+            val firstVideo = pendingPackets.firstOrNull { it.isVideo }
+            if (firstVideo != null) {
+                basePtsUs = firstVideo.info.presentationTimeUs
+                firstVideoKeyframeWritten = true
+            } else {
+                // Wait until the first video keyframe arrives before flushing
+                return
+            }
+        }
+
+        for (pkt in pendingPackets) {
+            writeNormalizedSampleLocked(pkt.isVideo, pkt.data, pkt.info)
+        }
+        pendingPackets.clear()
+    }
+
+    private fun writeNormalizedSampleLocked(
+        isVideo: Boolean,
+        encodedData: ByteBuffer,
+        bufferInfo: MediaCodec.BufferInfo
+    ) {
+        if (pendingPackets.isNotEmpty()) {
+            val queueCopy = ArrayList(pendingPackets)
+            pendingPackets.clear()
+            for (pkt in queueCopy) {
+                writeSingleSampleLocked(pkt.isVideo, pkt.data, pkt.info)
+            }
+        }
+        writeSingleSampleLocked(isVideo, encodedData, bufferInfo)
+    }
+
+    private fun writeSingleSampleLocked(
+        isVideo: Boolean,
+        encodedData: ByteBuffer,
+        bufferInfo: MediaCodec.BufferInfo
+    ) {
+        val relPtsUs = bufferInfo.presentationTimeUs - basePtsUs
+        // Drop any pre-video audio packets captured before the first video frame
+        if (!isVideo && relPtsUs < 0L) {
+            return
+        }
+
+        var safePtsUs = relPtsUs.coerceAtLeast(0L)
+        if (isVideo) {
+            if (safePtsUs <= lastVideoPtsUs) {
+                safePtsUs = lastVideoPtsUs + 1L
+            }
+            lastVideoPtsUs = safePtsUs
+        } else {
+            if (safePtsUs <= lastAudioPtsUs) {
+                safePtsUs = lastAudioPtsUs + 1L
+            }
+            lastAudioPtsUs = safePtsUs
+        }
+
+        val trackIdx = if (isVideo) videoTrackIndex else audioTrackIndex
+        if (trackIdx >= 0) {
+            val outInfo = MediaCodec.BufferInfo().apply {
+                set(bufferInfo.offset, bufferInfo.size, safePtsUs, bufferInfo.flags)
+            }
+            encodedData.position(bufferInfo.offset)
+            encodedData.limit(bufferInfo.offset + bufferInfo.size)
+            try {
+                muxer?.writeSampleData(trackIdx, encodedData, outInfo)
             } catch (_: Exception) {}
         }
     }
@@ -337,6 +471,7 @@ class MediaCodecAvRecorder(
         audioEncoder = null
 
         synchronized(muxerLock) {
+            pendingPackets.clear()
             if (muxerStarted) {
                 try { muxer?.stop() } catch (_: Exception) {}
                 muxerStarted = false

@@ -62,6 +62,14 @@ class GlScreenCropper(
     private val outWidth = cropW
     private val outHeight = cropH
 
+    private val repaintRunnable = object : Runnable {
+        override fun run() {
+            drawLastFrame()
+            glHandler?.postDelayed(this, 33L)
+        }
+    }
+    private var hasFirstTextureFrame = false
+
     init {
         val thread = HandlerThread("FihaGlCropperThread")
         thread.start()
@@ -190,32 +198,46 @@ class GlScreenCropper(
         try {
             tex.updateTexImage()
             tex.getTransformMatrix(stMatrix)
+            hasFirstTextureFrame = true
+            renderQuadAndSwap(System.nanoTime())
 
-            GLES20.glViewport(0, 0, outWidth, outHeight)
-            GLES20.glClearColor(0f, 0f, 0f, 1f)
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-
-            GLES20.glUseProgram(programHandle)
-
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
-
-            GLES20.glUniformMatrix4fv(uSTMatrixLoc, 1, false, stMatrix, 0)
-
-            GLES20.glEnableVertexAttribArray(aPositionLoc)
-            GLES20.glVertexAttribPointer(aPositionLoc, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer)
-
-            GLES20.glEnableVertexAttribArray(aTexCoordLoc)
-            GLES20.glVertexAttribPointer(aTexCoordLoc, 2, GLES20.GL_FLOAT, false, 0, texCoordBuffer)
-
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-
-            GLES20.glDisableVertexAttribArray(aPositionLoc)
-            GLES20.glDisableVertexAttribArray(aTexCoordLoc)
-
-            EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, tex.timestamp)
-            EGL14.eglSwapBuffers(eglDisplay, eglSurface)
+            glHandler?.removeCallbacks(repaintRunnable)
+            glHandler?.postDelayed(repaintRunnable, 40L)
         } catch (_: Exception) {}
+    }
+
+    private fun drawLastFrame() {
+        if (!hasFirstTextureFrame || eglDisplay == EGL14.EGL_NO_DISPLAY) return
+        try {
+            renderQuadAndSwap(System.nanoTime())
+        } catch (_: Exception) {}
+    }
+
+    private fun renderQuadAndSwap(presentationTimeNs: Long) {
+        GLES20.glViewport(0, 0, outWidth, outHeight)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+
+        GLES20.glUseProgram(programHandle)
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+
+        GLES20.glUniformMatrix4fv(uSTMatrixLoc, 1, false, stMatrix, 0)
+
+        GLES20.glEnableVertexAttribArray(aPositionLoc)
+        GLES20.glVertexAttribPointer(aPositionLoc, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer)
+
+        GLES20.glEnableVertexAttribArray(aTexCoordLoc)
+        GLES20.glVertexAttribPointer(aTexCoordLoc, 2, GLES20.GL_FLOAT, false, 0, texCoordBuffer)
+
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+
+        GLES20.glDisableVertexAttribArray(aPositionLoc)
+        GLES20.glDisableVertexAttribArray(aTexCoordLoc)
+
+        EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, presentationTimeNs)
+        EGL14.eglSwapBuffers(eglDisplay, eglSurface)
     }
 
     private fun compileShader(type: Int, code: String): Int {
@@ -230,6 +252,7 @@ class GlScreenCropper(
         val latch = java.util.concurrent.CountDownLatch(1)
         handler.post {
             try {
+                handler.removeCallbacks(repaintRunnable)
                 surfaceTexture?.setOnFrameAvailableListener(null)
                 inputSurface?.release()
                 inputSurface = null

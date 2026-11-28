@@ -9,7 +9,6 @@ import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
-import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -21,6 +20,7 @@ import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -31,12 +31,16 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.fiha.record.data.SettingsRepository
+import com.fiha.record.data.VideoResolutionOption
 import com.fiha.record.ui.AreaSelectionOverlayView
 import com.fiha.record.ui.BubbleEdge
 import com.fiha.record.ui.CapturePermissionActivity
 import com.fiha.record.ui.ExpandedMenuWindowView
 import com.fiha.record.ui.MainBubbleWindowView
+import com.fiha.record.ui.SettingsActivity
 import com.fiha.record.util.GlScreenCropper
+import com.fiha.record.util.MediaCodecAvRecorder
 import java.io.File
 import java.io.FileInputStream
 import java.text.SimpleDateFormat
@@ -77,6 +81,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     override val savedStateRegistry: SavedStateRegistry get() = savedStateRegistryController.savedStateRegistry
 
     private lateinit var windowManager: WindowManager
+    private lateinit var settingsRepo: SettingsRepository
 
     // WINDOW 1: Khusus untuk Bulatan Utama (Ukuran tetap, TIDAK PERNAH BERUBAH saat expand!)
     private var mainBubbleView: ComposeView? = null
@@ -92,7 +97,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
-    private var mediaRecorder: MediaRecorder? = null
+    private var avRecorder: MediaCodecAvRecorder? = null
     private var glCropper: GlScreenCropper? = null
     private var currentOutputFile: File? = null
 
@@ -104,11 +109,16 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     private var hasCustomArea: Boolean = false
 
     private var isRecording by mutableStateOf(false)
+    private var countdownRemaining by mutableIntStateOf(0)
     private var recordingDurationSeconds by mutableLongStateOf(0L)
     private var currentEdge by mutableStateOf(BubbleEdge.LEFT)
 
     private var timerHandler: Handler? = null
     private var timerRunnable: Runnable? = null
+    private var countdownHandler: Handler? = null
+    private var countdownRunnable: Runnable? = null
+    private var trashHandler: Handler? = null
+    private var trashRunnable: Runnable? = null
     private var snapAnimator: ValueAnimator? = null
 
     override fun onCreate() {
@@ -116,11 +126,14 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         savedStateRegistryController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        settingsRepo = SettingsRepository(this)
         createNotificationChannel()
+        startAutoTrashWatcher()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        processExpiredAutoTrashFiles()
 
         when (intent?.action) {
             ACTION_SHOW_BUBBLE -> {
@@ -158,7 +171,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                     }
                     mediaProjection = proj
 
-                    startCapture()
+                    beginCountdownOrStartCapture()
                 } else {
                     Toast.makeText(this, "Izin rekam layar dibatalkan", Toast.LENGTH_SHORT).show()
                 }
@@ -166,6 +179,39 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             ACTION_STOP_RECORDING -> stopCapture()
         }
         return START_STICKY
+    }
+
+    private fun beginCountdownOrStartCapture() {
+        hideMenuPopupWindow()
+        cancelCountdown()
+
+        val countdownSec = settingsRepo.countdownSeconds
+        if (countdownSec <= 0) {
+            startCapture()
+            return
+        }
+
+        countdownRemaining = countdownSec
+        countdownHandler = Handler(Looper.getMainLooper())
+        countdownRunnable = object : Runnable {
+            override fun run() {
+                if (countdownRemaining > 1) {
+                    countdownRemaining--
+                    countdownHandler?.postDelayed(this, 1000)
+                } else {
+                    countdownRemaining = 0
+                    startCapture()
+                }
+            }
+        }
+        countdownHandler?.postDelayed(countdownRunnable!!, 1000)
+    }
+
+    private fun cancelCountdown() {
+        countdownRunnable?.let { countdownHandler?.removeCallbacks(it) }
+        countdownHandler = null
+        countdownRunnable = null
+        countdownRemaining = 0
     }
 
     private fun detectEdge(x: Int, y: Int, w: Int, h: Int): BubbleEdge {
@@ -294,6 +340,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             setContent {
                 MainBubbleWindowView(
                     isRecording = isRecording,
+                    countdownRemaining = countdownRemaining,
                     recordingDurationSeconds = recordingDurationSeconds,
                     currentEdge = currentEdge,
                     onToggleExpand = {
@@ -312,9 +359,9 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                         val screenM = DisplayMetrics()
                         windowManager.defaultDisplay.getRealMetrics(screenM)
 
-                        val bubbleSize = dpToPx(36f)
-                        mainBubbleParams.x = (mainBubbleParams.x + dx.roundToInt()).coerceIn(0, screenM.widthPixels - bubbleSize)
-                        mainBubbleParams.y = (mainBubbleParams.y + dy.roundToInt()).coerceIn(0, screenM.heightPixels - bubbleSize)
+                        val bSize = dpToPx(36f)
+                        mainBubbleParams.x = (mainBubbleParams.x + dx.roundToInt()).coerceIn(0, screenM.widthPixels - bSize)
+                        mainBubbleParams.y = (mainBubbleParams.y + dy.roundToInt()).coerceIn(0, screenM.heightPixels - bSize)
 
                         currentEdge = detectEdge(mainBubbleParams.x, mainBubbleParams.y, screenM.widthPixels, screenM.heightPixels)
                         windowManager.updateViewLayout(mainBubbleView, mainBubbleParams)
@@ -330,7 +377,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     }
 
     private fun showMenuPopupWindow() {
-        if (menuPopupView != null || isRecording) return
+        if (menuPopupView != null || isRecording || countdownRemaining > 0) return
 
         val metrics = DisplayMetrics()
         windowManager.defaultDisplay.getRealMetrics(metrics)
@@ -342,9 +389,10 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
         val bubbleSize = dpToPx(36f)
         val gap = dpToPx(12f)
+        // 3 tombol (Crop, Settings, Close)
         val menuVertWidth = dpToPx(44f)
-        val menuVertHeight = dpToPx(84f)
-        val menuHorizWidth = dpToPx(84f)
+        val menuVertHeight = dpToPx(122f)
+        val menuHorizWidth = dpToPx(122f)
         val menuHorizHeight = dpToPx(44f)
 
         val (menuX, menuY) = when (currentEdge) {
@@ -393,6 +441,13 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                         hideMenuPopupWindow()
                         showAreaSelectionOverlay()
                     },
+                    onOpenSettings = {
+                        hideMenuPopupWindow()
+                        val settingsIntent = Intent(this@FloatingOverlayService, SettingsActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        }
+                        startActivity(settingsIntent)
+                    },
                     onClose = {
                         hideMenuPopupWindow()
                         stopSelf()
@@ -434,7 +489,6 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                 AreaSelectionOverlayView(
                     onDismiss = { hideAreaSelectionOverlay() },
                     onStartRecordingArea = { x, y, w, h ->
-                        // Simpan koordinat area yang dipilih pengguna!
                         selectedCropX = x
                         selectedCropY = y
                         selectedCropW = w
@@ -478,50 +532,62 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             val fullWidth = (metrics.widthPixels / 2) * 2
             val fullHeight = (metrics.heightPixels / 2) * 2
 
-            // Hitung dimensi & koordinat area yang akan direkam (wajib kelipatan 2 untuk encoder H.264)
+            // Ambil pengaturan Video & Audio
+            val resOption = settingsRepo.videoResolution
+            val scaleFactor = when (resOption) {
+                VideoResolutionOption.NATIVE -> 1.0f
+                VideoResolutionOption.FHD_1080P -> (1080f / fullWidth.coerceAtLeast(1)).coerceAtMost(1.0f)
+                VideoResolutionOption.HD_720P -> (720f / fullWidth.coerceAtLeast(1)).coerceAtMost(1.0f)
+                VideoResolutionOption.SD_480P -> (480f / fullWidth.coerceAtLeast(1)).coerceAtMost(1.0f)
+            }
+
             val cropX: Int
             val cropY: Int
+            val cropW: Int
+            val cropH: Int
             val videoWidth: Int
             val videoHeight: Int
 
             if (hasCustomArea && selectedCropW >= 100 && selectedCropH >= 100) {
                 cropX = selectedCropX.coerceIn(0, fullWidth - 100)
                 cropY = selectedCropY.coerceIn(0, fullHeight - 100)
-                val rawW = selectedCropW.coerceAtMost(fullWidth - cropX)
-                val rawH = selectedCropH.coerceAtMost(fullHeight - cropY)
-                // Bulatkan ke kelipatan 16 terdekat (minimal kelipatan 2) agar semua hardware H.264 encoder kompatibel
-                videoWidth = ((rawW / 16) * 16).coerceAtLeast(160)
-                videoHeight = ((rawH / 16) * 16).coerceAtLeast(160)
+                cropW = selectedCropW.coerceAtMost(fullWidth - cropX)
+                cropH = selectedCropH.coerceAtMost(fullHeight - cropY)
+                videoWidth = (((cropW * scaleFactor).roundToInt() / 16) * 16).coerceAtLeast(160)
+                videoHeight = (((cropH * scaleFactor).roundToInt() / 16) * 16).coerceAtLeast(160)
             } else {
                 cropX = 0
                 cropY = 0
-                videoWidth = fullWidth
-                videoHeight = fullHeight
+                cropW = fullWidth
+                cropH = fullHeight
+                videoWidth = (((fullWidth * scaleFactor).roundToInt() / 16) * 16).coerceAtLeast(160)
+                videoHeight = (((fullHeight * scaleFactor).roundToInt() / 16) * 16).coerceAtLeast(160)
             }
+
+            val bitrateBps = settingsRepo.videoBitrateMbps * 1_000_000
+            val fps = settingsRepo.videoFps
+            val audioMode = settingsRepo.audioMode
 
             val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
             val tempFile = File(cacheDir, "temp_FihaRecord_$timeStamp.mp4")
             currentOutputFile = tempFile
 
-            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                MediaRecorder(this)
-            } else {
-                @Suppress("DEPRECATION")
-                MediaRecorder()
-            }
-
-            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            recorder.setOutputFile(tempFile.absolutePath)
-            recorder.setVideoSize(videoWidth, videoHeight)
-            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-            recorder.setVideoEncodingBitRate(6 * 1000 * 1000)
-            recorder.setVideoFrameRate(30)
+            val recorder = MediaCodecAvRecorder(
+                outputFile = tempFile,
+                videoWidth = videoWidth,
+                videoHeight = videoHeight,
+                videoBitrateBps = bitrateBps,
+                videoFps = fps,
+                audioMode = audioMode,
+                mediaProjection = proj
+            )
             recorder.prepare()
-            mediaRecorder = recorder
+            avRecorder = recorder
 
-            val targetSurface = if (hasCustomArea && (videoWidth != fullWidth || videoHeight != fullHeight)) {
-                // Gunakan OpenGL Hardware Cropper untuk memotong area layar secara real-time!
+            val encSurface = recorder.inputSurface
+                ?: throw IllegalStateException("Gagal membuat Encoder Surface")
+
+            val targetSurface = if (hasCustomArea) {
                 val cropper = GlScreenCropper(
                     fullWidth = fullWidth,
                     fullHeight = fullHeight,
@@ -529,17 +595,20 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                     cropY = cropY,
                     cropW = videoWidth,
                     cropH = videoHeight,
-                    encoderSurface = recorder.surface
+                    encoderSurface = encSurface
                 )
                 glCropper = cropper
-                cropper.inputSurface ?: recorder.surface
+                cropper.inputSurface ?: encSurface
             } else {
-                recorder.surface
+                encSurface
             }
+
+            val vDisplayWidth = if (hasCustomArea) fullWidth else videoWidth
+            val vDisplayHeight = if (hasCustomArea) fullHeight else videoHeight
 
             virtualDisplay = proj.createVirtualDisplay(
                 "FihaRecordDisplay",
-                fullWidth, fullHeight, metrics.densityDpi,
+                vDisplayWidth, vDisplayHeight, metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 targetSurface, null, null
             )
@@ -557,12 +626,22 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
     private fun startTimer() {
         recordingDurationSeconds = 0L
+        val maxTimedSeconds = if (settingsRepo.isTimedRecordingEnabled) {
+            settingsRepo.getTimedRecordingTotalSeconds()
+        } else {
+            0L
+        }
+
         timerHandler = Handler(Looper.getMainLooper())
         timerRunnable = object : Runnable {
             override fun run() {
                 if (isRecording) {
                     recordingDurationSeconds++
-                    timerHandler?.postDelayed(this, 1000)
+                    if (maxTimedSeconds > 0L && recordingDurationSeconds >= maxTimedSeconds) {
+                        stopCapture()
+                    } else {
+                        timerHandler?.postDelayed(this, 1000)
+                    }
                 }
             }
         }
@@ -576,7 +655,12 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     }
 
     private fun stopCapture() {
-        if (!isRecording && mediaRecorder == null) return
+        cancelCountdown()
+        if (!isRecording && avRecorder == null) {
+            mediaProjection?.stop()
+            mediaProjection = null
+            return
+        }
         stopTimer()
 
         virtualDisplay?.release()
@@ -585,12 +669,8 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         glCropper?.release()
         glCropper = null
 
-        try {
-            mediaRecorder?.stop()
-            mediaRecorder?.reset()
-        } catch (_: Exception) {}
-        mediaRecorder?.release()
-        mediaRecorder = null
+        avRecorder?.stopAndRelease()
+        avRecorder = null
 
         mediaProjection?.stop()
         mediaProjection = null
@@ -608,10 +688,13 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
     private fun saveVideoToPublicGallery(file: File) {
         val fileName = "FihaRecord_${System.currentTimeMillis()}.mp4"
+        val relativeFolder = settingsRepo.storageSubfolder.ifBlank {
+            Environment.DIRECTORY_MOVIES + "/FihaRecord"
+        }
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/FihaRecord")
+            put(MediaStore.Video.Media.RELATIVE_PATH, relativeFolder)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
@@ -633,11 +716,50 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                     resolver.update(uri, values, null, null)
                 }
                 file.delete()
-                Toast.makeText(this, "Rekaman tersimpan di Galeri!", Toast.LENGTH_LONG).show()
+
+                if (settingsRepo.isAutoTrashEnabled) {
+                    val expireAt = System.currentTimeMillis() + settingsRepo.getTrashRetentionMillis()
+                    settingsRepo.scheduleFileForAutoTrash(uri.toString(), expireAt)
+                }
+
+                Toast.makeText(this, "Rekaman tersimpan di Galeri ($relativeFolder)!", Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
                 e.printStackTrace()
                 Toast.makeText(this, "Gagal simpan ke Galeri: ${e.message}", Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+
+    private fun startAutoTrashWatcher() {
+        trashHandler = Handler(Looper.getMainLooper())
+        trashRunnable = object : Runnable {
+            override fun run() {
+                processExpiredAutoTrashFiles()
+                trashHandler?.postDelayed(this, 30_000L)
+            }
+        }
+        trashHandler?.postDelayed(trashRunnable!!, 10_000L)
+    }
+
+    private fun processExpiredAutoTrashFiles() {
+        val entries = settingsRepo.getTrashEntries()
+        if (entries.isEmpty()) return
+
+        val now = System.currentTimeMillis()
+        val remaining = mutableListOf<Pair<String, Long>>()
+
+        for ((uriStr, expireAt) in entries) {
+            if (now >= expireAt) {
+                try {
+                    contentResolver.delete(Uri.parse(uriStr), null, null)
+                } catch (_: Exception) {}
+            } else {
+                remaining.add(Pair(uriStr, expireAt))
+            }
+        }
+
+        if (remaining.size != entries.size) {
+            settingsRepo.setTrashEntries(remaining)
         }
     }
 
@@ -664,6 +786,8 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
     override fun onDestroy() {
         snapAnimator?.cancel()
+        cancelCountdown()
+        trashRunnable?.let { trashHandler?.removeCallbacks(it) }
         if (mainBubbleView != null && ::mainBubbleParams.isInitialized) {
             saveBubblePosition(mainBubbleParams.x, mainBubbleParams.y, currentEdge)
         }

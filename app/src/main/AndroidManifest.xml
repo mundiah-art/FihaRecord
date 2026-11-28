@@ -41,6 +41,13 @@
             android:theme="@style/Theme.FihaRecord.Transparent"
             android:excludeFromRecents="true" />
 
+        <!-- Halaman Penuh Pengaturan Aplikasi -->
+        <activity
+            android:name=".ui.SettingsActivity"
+            android:exported="false"
+            android:label="Pengaturan FihaRecord"
+            android:theme="@style/Theme.FihaRecord" />
+
         <!-- Foreground Service untuk Floating Bubble & Area Selection -->
         <service
             android:name=".service.FloatingOverlayService"

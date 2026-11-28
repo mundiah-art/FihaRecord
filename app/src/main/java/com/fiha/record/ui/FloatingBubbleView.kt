@@ -31,6 +31,7 @@ enum class BubbleEdge {
 @Composable
 fun MainBubbleWindowView(
     isRecording: Boolean,
+    countdownRemaining: Int,
     recordingDurationSeconds: Long,
     currentEdge: BubbleEdge,
     onToggleExpand: () -> Unit,
@@ -44,7 +45,24 @@ fun MainBubbleWindowView(
 
     val isHorizontalEdge = currentEdge == BubbleEdge.TOP || currentEdge == BubbleEdge.BOTTOM
 
-    if (isRecording) {
+    if (countdownRemaining > 0) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .shadow(6.dp, CircleShape)
+                .clip(CircleShape)
+                .background(Color(0xFFE53935))
+                .clickable { onStopRecording() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = countdownRemaining.toString(),
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+    } else if (isRecording) {
         if (isHorizontalEdge) {
             // Di tepi ATAS / BAWAH: Kapsul Timer HORIZONTAL
             Surface(
@@ -172,6 +190,7 @@ fun MainBubbleWindowView(
 fun ExpandedMenuWindowView(
     currentEdge: BubbleEdge,
     onToggleAreaSelect: () -> Unit,
+    onOpenSettings: () -> Unit,
     onClose: () -> Unit
 ) {
     val isHorizontal = currentEdge == BubbleEdge.TOP || currentEdge == BubbleEdge.BOTTOM
@@ -192,6 +211,15 @@ fun ExpandedMenuWindowView(
                 modifier = Modifier.size(30.dp)
             ) {
                 Icon(Icons.Default.Crop, contentDescription = "Pilih Area", modifier = Modifier.size(16.dp))
+            }
+
+            SmallFloatingActionButton(
+                onClick = onOpenSettings,
+                containerColor = Color(0xFF1976D2),
+                contentColor = Color.White,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(Icons.Default.Settings, contentDescription = "Pengaturan", modifier = Modifier.size(16.dp))
             }
 
             SmallFloatingActionButton(
@@ -219,6 +247,15 @@ fun ExpandedMenuWindowView(
                 modifier = Modifier.size(30.dp)
             ) {
                 Icon(Icons.Default.Crop, contentDescription = "Pilih Area", modifier = Modifier.size(16.dp))
+            }
+
+            SmallFloatingActionButton(
+                onClick = onOpenSettings,
+                containerColor = Color(0xFF1976D2),
+                contentColor = Color.White,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(Icons.Default.Settings, contentDescription = "Pengaturan", modifier = Modifier.size(16.dp))
             }
 
             SmallFloatingActionButton(

@@ -3,10 +3,10 @@ package com.fiha.record.service
 import android.app.*
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
-import android.media.CamcorderProfile
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -70,10 +70,16 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        startForeground(NOTIFICATION_ID, buildNotification("FihaRecord Aktif"))
 
         when (intent?.action) {
-            ACTION_SHOW_BUBBLE -> showFloatingBubble()
+            ACTION_SHOW_BUBBLE -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    startForeground(NOTIFICATION_ID, buildNotification("FihaRecord Siap"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                } else {
+                    startForeground(NOTIFICATION_ID, buildNotification("FihaRecord Siap"))
+                }
+                showFloatingBubble()
+            }
             ACTION_START_RECORDING -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -83,6 +89,11 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                     intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
                 }
                 if (resultCode == Activity.RESULT_OK && data != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(NOTIFICATION_ID, buildNotification("Merekam Layar..."), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                    } else {
+                        startForeground(NOTIFICATION_ID, buildNotification("Merekam Layar..."))
+                    }
                     startCapture(resultCode, data)
                 }
             }

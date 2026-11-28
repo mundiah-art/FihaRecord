@@ -656,15 +656,15 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                 cropY = selectedCropY.coerceIn(0, fullHeight - 100)
                 cropW = selectedCropW.coerceAtMost(fullWidth - cropX)
                 cropH = selectedCropH.coerceAtMost(fullHeight - cropY)
-                videoWidth = (((cropW * scaleFactor).roundToInt() / 16) * 16).coerceAtLeast(160)
-                videoHeight = (((cropH * scaleFactor).roundToInt() / 16) * 16).coerceAtLeast(160)
+                videoWidth = (((cropW * scaleFactor).roundToInt() / 2) * 2).coerceAtLeast(160)
+                videoHeight = (((cropH * scaleFactor).roundToInt() / 2) * 2).coerceAtLeast(160)
             } else {
                 cropX = 0
                 cropY = 0
                 cropW = fullWidth
                 cropH = fullHeight
-                videoWidth = (((fullWidth * scaleFactor).roundToInt() / 16) * 16).coerceAtLeast(160)
-                videoHeight = (((fullHeight * scaleFactor).roundToInt() / 16) * 16).coerceAtLeast(160)
+                videoWidth = (((fullWidth * scaleFactor).roundToInt() / 2) * 2).coerceAtLeast(160)
+                videoHeight = (((fullHeight * scaleFactor).roundToInt() / 2) * 2).coerceAtLeast(160)
             }
 
             val bitrateBps = settingsRepo.videoBitrateMbps * 1_000_000

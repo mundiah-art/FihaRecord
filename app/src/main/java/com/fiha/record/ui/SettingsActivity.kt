@@ -439,6 +439,56 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
 
+                            // Tombol Preset Rekomendasi Sekali Klik
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                val isNaturalHd = videoCasPct == 85 && videoUnsharpPct == 40 &&
+                                        videoVibrancePct == 25 && videoContrastPct == 15 && videoDenoisePct == 25
+                                val isCas90Classic = videoCasPct == 90 && videoUnsharpPct == 60 &&
+                                        videoVibrancePct == 0 && videoContrastPct == 0 && videoDenoisePct == 0
+                                val isAllOff = videoCasPct == 0 && videoUnsharpPct == 0 &&
+                                        videoVibrancePct == 0 && videoContrastPct == 0 && videoDenoisePct == 0
+
+                                TonalSegChip(
+                                    text = "✨ Rekomendasi HD",
+                                    selected = isNaturalHd,
+                                    modifier = Modifier.weight(1.3f),
+                                    onClick = {
+                                        videoCasPct = 85; repo.videoCasPercent = 85
+                                        videoUnsharpPct = 40; repo.videoUnsharpPercent = 40
+                                        videoVibrancePct = 25; repo.videoVibrancePercent = 25
+                                        videoContrastPct = 15; repo.videoContrastPercent = 15
+                                        videoDenoisePct = 25; repo.videoDenoisePercent = 25
+                                    }
+                                )
+                                TonalSegChip(
+                                    text = "CAS 90 Murni",
+                                    selected = isCas90Classic,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        videoCasPct = 90; repo.videoCasPercent = 90
+                                        videoUnsharpPct = 60; repo.videoUnsharpPercent = 60
+                                        videoVibrancePct = 0; repo.videoVibrancePercent = 0
+                                        videoContrastPct = 0; repo.videoContrastPercent = 0
+                                        videoDenoisePct = 0; repo.videoDenoisePercent = 0
+                                    }
+                                )
+                                TonalSegChip(
+                                    text = "Reset Off",
+                                    selected = isAllOff,
+                                    modifier = Modifier.weight(0.8f),
+                                    onClick = {
+                                        videoCasPct = 0; repo.videoCasPercent = 0
+                                        videoUnsharpPct = 0; repo.videoUnsharpPercent = 0
+                                        videoVibrancePct = 0; repo.videoVibrancePercent = 0
+                                        videoContrastPct = 0; repo.videoContrastPercent = 0
+                                        videoDenoisePct = 0; repo.videoDenoisePercent = 0
+                                    }
+                                )
+                            }
+
                             // 1. Slider CAS
                             CompactGpuFilterSlider(
                                 title = "CAS (Contrast Adaptive Sharpening)",

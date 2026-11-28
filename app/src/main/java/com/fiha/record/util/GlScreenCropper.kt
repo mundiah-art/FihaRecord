@@ -70,13 +70,13 @@ class GlScreenCropper(
     // Normalized filter strengths:
     // casStrength: 0.0 .. 1.0 (di mana 90% = cas=0.9 seperti di FFmpeg)
     // unsharpAmount: 0.0 .. 2.0 (di mana 60% = 1.2 seperti unsharp=5:5:1.2 di FFmpeg)
-    // vibranceStrength: 0.0 .. 1.0 (smart saturation boost untuk warna pucat, menjaga skin tone)
-    // contrastStrength: 0.0 .. 0.45 (S-curve clarity & contrast boost)
+    // vibranceStrength: 0.0 .. 0.45 (dengan Skin-Tone & Anti-Yellow Guard agar kulit/lampu tidak pernah menguning)
+    // contrastStrength: 0.0 .. 0.28 (S-curve clarity & contrast boost lembut)
     // denoiseStrength: 0.0 .. 1.0 (edge-preserving bilateral surface denoise & deband)
     private val casStrength: Float = (casPercent.coerceIn(0, 100) / 100f)
     private val unsharpAmount: Float = (unsharpPercent.coerceIn(0, 100) / 100f) * 2.0f
-    private val vibranceStrength: Float = (vibrancePercent.coerceIn(0, 100) / 100f) * 0.9f
-    private val contrastStrength: Float = (contrastPercent.coerceIn(0, 100) / 100f) * 0.40f
+    private val vibranceStrength: Float = (vibrancePercent.coerceIn(0, 100) / 100f) * 0.45f
+    private val contrastStrength: Float = (contrastPercent.coerceIn(0, 100) / 100f) * 0.28f
     private val denoiseStrength: Float = (denoisePercent.coerceIn(0, 100) / 100f)
 
     private val repaintRunnable = object : Runnable {
@@ -246,14 +246,25 @@ class GlScreenCropper(
                     result = clamp(mix(result, sCurve, uContrastStrength), 0.0, 1.0);
                 }
 
-                // 5. Smart Vibrance (Menaikkan saturasi warna kain yang kusam tanpa membuat warna kulit gosong)
+                // 5. Smart Vibrance dengan Skin-Tone & Anti-Yellow Warmth Guard
+                // (Menaikkan warna kain/produk tanpa membuat wajah/kulit atau lampu ruangan menjadi kuning/oranye)
                 if (uVibranceStrength > 0.001) {
                     float luma = getLuma(result);
                     float maxC = max(result.r, max(result.g, result.b));
                     float minC = min(result.r, min(result.g, result.b));
                     float sat = maxC - minC;
-                    float amt = (1.0 - sat) * uVibranceStrength;
-                    result = clamp(mix(vec3(luma), result, 1.0 + amt), 0.0, 1.0);
+
+                    // Deteksi spektrum Kuning / Oranye / Skin-Tone (R & G tinggi, sedangkan B rendah)
+                    float yellowWarmth = clamp((min(result.r, result.g) - result.b) * 3.0, 0.0, 1.0);
+                    float skinRedOrange = clamp((result.r - result.g) * 2.2, 0.0, 1.0) * clamp((result.g - result.b) * 2.2, 0.0, 1.0);
+                    // Proteksi hingga 85% pada spektrum kuning/kulit agar tidak pernah menguning
+                    float skinYellowGuard = 1.0 - max(yellowWarmth * 0.85, skinRedOrange * 0.85);
+
+                    float amt = (1.0 - sat) * uVibranceStrength * skinYellowGuard;
+                    vec3 boosted = mix(vec3(luma), result, 1.0 + amt);
+                    // Kunci kanal Biru agar tidak turun terhadap Merah/Hijau (mencegah yellow cast)
+                    boosted.b = max(boosted.b, result.b);
+                    result = clamp(boosted, 0.0, 1.0);
                 }
 
                 gl_FragColor = vec4(result, 1.0);

@@ -961,24 +961,43 @@ class AutoClipProcessor(
     /**
      * Smart Keyframe Pause Snapper:
      * Menggeser sedikit titik mulai/akhir ke jeda antar-kalimat Whisper terdekat
-     * agar pemotongan lebih natural di jeda napas.
+     * tanpa pernah menabrak/tumpang-tindih dengan range sebelum/sesudahnya.
      */
     private fun snapRangesToNearestSegmentPause(
         ranges: List<TimeRange>,
         segments: List<TranscriptSegment>
     ): List<TimeRange> {
-        if (segments.isEmpty()) return ranges
-        return ranges.map { r ->
+        if (segments.isEmpty() || ranges.isEmpty()) return ranges
+        val result = mutableListOf<TimeRange>()
+        for (i in ranges.indices) {
+            val r = ranges[i]
+            val prev = result.lastOrNull()
+            val next = if (i + 1 < ranges.size) ranges[i + 1] else null
+
             val nearestStartSeg = segments.minByOrNull { kotlin.math.abs(it.start - r.start) }
             val nearestEndSeg = segments.minByOrNull { kotlin.math.abs(it.end - r.end) }
-            val snappedStart = if (nearestStartSeg != null && kotlin.math.abs(nearestStartSeg.start - r.start) <= 0.8) {
-                (nearestStartSeg.start - 0.08).coerceAtLeast(0.0)
+
+            var snappedStart = if (nearestStartSeg != null && kotlin.math.abs(nearestStartSeg.start - r.start) <= 0.6) {
+                (nearestStartSeg.start - 0.05).coerceAtLeast(0.0)
             } else r.start
-            val snappedEnd = if (nearestEndSeg != null && kotlin.math.abs(nearestEndSeg.end - r.end) <= 0.8) {
-                (nearestEndSeg.end + 0.08).coerceAtLeast(snappedStart + 1.0)
+            if (prev != null && r.start >= prev.end - 0.01 && snappedStart < prev.end) {
+                snappedStart = prev.end
+            }
+
+            var snappedEnd = if (nearestEndSeg != null && kotlin.math.abs(nearestEndSeg.end - r.end) <= 0.6) {
+                (nearestEndSeg.end + 0.05)
             } else r.end
-            TimeRange(snappedStart, snappedEnd)
+            if (next != null && next.start >= r.end - 0.01 && snappedEnd > next.start) {
+                snappedEnd = next.start
+            }
+
+            if (snappedEnd > snappedStart + 0.35) {
+                result.add(TimeRange(snappedStart, snappedEnd))
+            } else {
+                result.add(r)
+            }
         }
+        return result
     }
 
     private data class CandidateBlock(
@@ -1208,16 +1227,42 @@ class AutoClipProcessor(
             var timelineOffsetUs = 0L
             var lastWrittenVideoPts = -1L
             var lastWrittenAudioPts = -1L
+            val writtenIntervals = mutableListOf<LongRange>()
 
             for (range in ranges) {
                 val targetStartUs = (range.start * 1_000_000.0).toLong().coerceAtLeast(0L)
                 val targetEndUs = (range.end * 1_000_000.0).toLong().coerceAtLeast(targetStartUs + 500_000L)
 
-                // Cari keyframe video terdekat sebelum targetStartUs
+                // Cari keyframe video terdekat (prev vs next) dan PASTIKAN tidak pernah mundur ke frame yang sudah ditulis
                 for (i in 0 until extractor.trackCount) extractor.unselectTrack(i)
                 extractor.selectTrack(videoTrack)
+
                 extractor.seekTo(targetStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                val kfStartUs = extractor.sampleTime.coerceAtLeast(0L)
+                val prevKfUs = extractor.sampleTime.coerceAtLeast(0L)
+
+                extractor.seekTo(targetStartUs, MediaExtractor.SEEK_TO_NEXT_SYNC)
+                val nextKfUs = extractor.sampleTime
+
+                val overlappingInterval = writtenIntervals.firstOrNull { prevKfUs in it }
+                val kfStartUs = if (overlappingInterval != null) {
+                    // Keyframe sebelumnya masuk ke wilayah part yang sudah ditulis -> wajib lompat maju agar tidak mundur/dobel!
+                    if (nextKfUs > overlappingInterval.last) {
+                        nextKfUs
+                    } else {
+                        extractor.seekTo(overlappingInterval.last + 1_000L, MediaExtractor.SEEK_TO_NEXT_SYNC)
+                        extractor.sampleTime
+                    }
+                } else if (nextKfUs in targetStartUs until (targetEndUs - 300_000L) &&
+                    (nextKfUs - targetStartUs) < (targetStartUs - prevKfUs)
+                ) {
+                    nextKfUs
+                } else {
+                    prevKfUs
+                }
+
+                if (kfStartUs < 0L || kfStartUs >= targetEndUs - 200_000L) {
+                    continue
+                }
 
                 // Pilih VIDEO dan AUDIO sekaligus agar MediaExtractor membaca & MediaMuxer menulis
                 // secara INTERLEAVED (berurutan kronologis video+audio) sehingga video TIDAK PERNAH ngelag saat buffering!
@@ -1263,6 +1308,7 @@ class AutoClipProcessor(
                     extractor.advance()
                 }
 
+                writtenIntervals.add(kfStartUs..maxVideoPtsInPart)
                 val partDurationUs = (maxVideoPtsInPart - kfStartUs).coerceAtLeast(33_333L)
                 timelineOffsetUs += partDurationUs + 33_333L
             }

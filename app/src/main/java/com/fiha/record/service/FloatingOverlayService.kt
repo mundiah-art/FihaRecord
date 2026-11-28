@@ -1,6 +1,7 @@
 package com.fiha.record.service
 
 import android.app.*
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -10,7 +11,9 @@ import android.hardware.display.VirtualDisplay
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.*
+import android.provider.MediaStore
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.WindowManager
@@ -30,6 +33,7 @@ import com.fiha.record.ui.AreaSelectionOverlayView
 import com.fiha.record.ui.CapturePermissionActivity
 import com.fiha.record.ui.FloatingBubbleView
 import java.io.File
+import java.io.FileInputStream
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -61,6 +65,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var mediaRecorder: MediaRecorder? = null
+    private var currentOutputFile: File? = null
 
     private var isRecording by mutableStateOf(false)
     private var recordingDurationSeconds by mutableLongStateOf(0L)
@@ -97,14 +102,12 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                 }
 
                 if (resultCode == Activity.RESULT_OK && data != null) {
-                    // Wajib mempromosikan Service ke tipe mediaProjection SEBELUM memanggil getMediaProjection!
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         startForeground(NOTIFICATION_ID, buildNotification("Merekam Layar..."), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
                     } else {
                         startForeground(NOTIFICATION_ID, buildNotification("Merekam Layar..."))
                     }
 
-                    // Android 14 HyperOS Callback Requirement
                     val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                     val proj = projectionManager.getMediaProjection(resultCode, data)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -137,7 +140,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 30
+            x = 20
             y = 350
         }
 
@@ -220,13 +223,12 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             val metrics = DisplayMetrics()
             windowManager.defaultDisplay.getRealMetrics(metrics)
 
-            // Pastikan dimensi valid dan genap (kelipatan 2 untuk H.264 encoder)
             val captureWidth = (metrics.widthPixels / 2) * 2
             val captureHeight = (metrics.heightPixels / 2) * 2
 
-            val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir
             val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-            val outputFile = File(dir, "FihaRecord_$timeStamp.mp4")
+            val tempFile = File(cacheDir, "temp_FihaRecord_$timeStamp.mp4")
+            currentOutputFile = tempFile
 
             val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(this)
@@ -237,7 +239,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
             recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            recorder.setOutputFile(outputFile.absolutePath)
+            recorder.setOutputFile(tempFile.absolutePath)
             recorder.setVideoSize(captureWidth, captureHeight)
             recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
             recorder.setVideoEncodingBitRate(6 * 1000 * 1000)
@@ -301,11 +303,50 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         mediaProjection = null
         isRecording = false
 
-        // Kembalikan tipe Service ke Special Use setelah selesai merekam
+        // Simpan file ke MediaStore (Galeri Publik HP)
+        val fileToSave = currentOutputFile
+        if (fileToSave != null && fileToSave.exists() && fileToSave.length() > 0) {
+            saveVideoToPublicGallery(fileToSave)
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, buildNotification("FihaRecord Siap"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         }
-        Toast.makeText(this, "Rekaman tersimpan di Galeri/Movies", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun saveVideoToPublicGallery(file: File) {
+        val fileName = "FihaRecord_${System.currentTimeMillis()}.mp4"
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/FihaRecord")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+        }
+
+        val resolver = contentResolver
+        val uri: Uri? = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+
+        if (uri != null) {
+            try {
+                resolver.openOutputStream(uri)?.use { out ->
+                    FileInputStream(file).use { input ->
+                        input.copyTo(out)
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.clear()
+                    values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                }
+                file.delete()
+                Toast.makeText(this, "Rekaman tersimpan di Galeri!", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                e.printStackTrace()
+                Toast.makeText(this, "Gagal simpan ke Galeri: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun buildNotification(content: String): Notification {

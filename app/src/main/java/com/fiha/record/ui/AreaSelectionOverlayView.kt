@@ -34,21 +34,21 @@ fun AreaSelectionOverlayView(
     val screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
 
-    // Ukuran awal kotak yang proporsional
-    var boxWidthPx by remember { mutableStateOf(screenWidthPx * 0.65f) }
+    // DEFAULT 9:16 dan LANGSUNG PENUH KE PINGGIR LAYAR (lebar = 100% screenWidthPx)
+    var boxWidthPx by remember { mutableStateOf(screenWidthPx) }
     var selectedRatio by remember { mutableStateOf(AspectRatioOption.RATIO_9_16) }
     var boxHeightPx by remember {
         mutableStateOf(
-            (boxWidthPx / (9f / 16f)).coerceAtMost(screenHeightPx * 0.75f)
+            (screenWidthPx / (9f / 16f)).coerceAtMost(screenHeightPx)
         )
     }
 
-    var offsetX by remember { mutableStateOf((screenWidthPx - boxWidthPx) / 2f) }
-    var offsetY by remember { mutableStateOf((screenHeightPx - boxHeightPx) / 2.5f) }
+    var offsetX by remember { mutableStateOf(0f) }
+    var offsetY by remember { mutableStateOf(((screenHeightPx - boxHeightPx) / 2f).coerceAtLeast(0f)) }
 
     fun clampBounds() {
         val maxW = screenWidthPx
-        val maxH = screenHeightPx * 0.85f
+        val maxH = screenHeightPx
 
         boxWidthPx = boxWidthPx.coerceIn(150f, maxW)
         if (selectedRatio.ratio != null) {
@@ -60,7 +60,7 @@ fun AreaSelectionOverlayView(
             boxHeightPx = boxHeightPx.coerceIn(150f, maxH)
         }
 
-        // Tidak boleh tembus keluar layar!
+        // Terkunci di dalam layar
         offsetX = offsetX.coerceIn(0f, (screenWidthPx - boxWidthPx).coerceAtLeast(0f))
         offsetY = offsetY.coerceIn(0f, (screenHeightPx - boxHeightPx).coerceAtLeast(0f))
     }
@@ -68,7 +68,10 @@ fun AreaSelectionOverlayView(
     fun applyRatio(ratio: AspectRatioOption) {
         selectedRatio = ratio
         if (ratio.ratio != null) {
-            boxHeightPx = boxWidthPx / ratio.ratio
+            boxWidthPx = screenWidthPx
+            boxHeightPx = (boxWidthPx / ratio.ratio!!).coerceAtMost(screenHeightPx)
+            offsetX = 0f
+            offsetY = ((screenHeightPx - boxHeightPx) / 2f).coerceAtLeast(0f)
         }
         clampBounds()
     }
@@ -78,7 +81,7 @@ fun AreaSelectionOverlayView(
             .fillMaxSize()
             .background(Color(0x33000000))
     ) {
-        // Kotak Area Seleksi yang tidak tembus layar
+        // Kotak Area Seleksi yang langsung pas memenuhi pinggir
         Box(
             modifier = Modifier
                 .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
@@ -99,7 +102,7 @@ fun AreaSelectionOverlayView(
             // Handle Resize di sudut kanan bawah
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(30.dp)
                     .align(Alignment.BottomEnd)
                     .background(Color(0xFF00FF66), CircleShape)
                     .pointerInput(selectedRatio) {
@@ -127,7 +130,7 @@ fun AreaSelectionOverlayView(
             tonalElevation = 6.dp
         ) {
             Column(
-                modifier = Modifier.padding(10.dp),
+                modifier = Modifier.padding(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
@@ -142,12 +145,12 @@ fun AreaSelectionOverlayView(
                         )
                     }
 
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Tutup", tint = Color.White)
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
 
                 Button(
                     onClick = {
@@ -159,11 +162,11 @@ fun AreaSelectionOverlayView(
                         )
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB3261E)),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 5.dp)
                 ) {
-                    Icon(Icons.Default.FiberManualRecord, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.FiberManualRecord, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Rekam Area Ini", color = Color.White, fontSize = 13.sp)
+                    Text("Rekam Area Ini", color = Color.White, fontSize = 12.sp)
                 }
             }
         }

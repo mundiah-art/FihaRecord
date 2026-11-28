@@ -54,7 +54,7 @@ fun FloatingBubbleView(
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             // Menu aksi saat di-expand (hanya muncul jika tidak sedang merekam)
             AnimatedVisibility(
@@ -65,9 +65,9 @@ fun FloatingBubbleView(
                 Column(
                     modifier = Modifier
                         .background(Color(0xDD1F1F1F), CircleShape)
-                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                        .padding(vertical = 5.dp, horizontal = 3.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     // Tombol Pilih Area
                     SmallFloatingActionButton(
@@ -77,9 +77,9 @@ fun FloatingBubbleView(
                         },
                         containerColor = Color(0xFF6750A4),
                         contentColor = Color.White,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(30.dp)
                     ) {
-                        Icon(Icons.Default.Crop, contentDescription = "Pilih Area", modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Crop, contentDescription = "Pilih Area", modifier = Modifier.size(16.dp))
                     }
 
                     // Tombol Tutup / Kill Bubble
@@ -90,49 +90,49 @@ fun FloatingBubbleView(
                         },
                         containerColor = Color(0xFFB3261E),
                         contentColor = Color.White,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(30.dp)
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Tutup", modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Close, contentDescription = "Tutup", modifier = Modifier.size(16.dp))
                     }
                 }
             }
 
-            // Tombol Bubble Utama (Lebih ringkas & dinamis saat merekam)
+            // Tombol Bubble Utama (Sangat ringkas & mungil: 36 dp)
             if (isRecording) {
-                // Tampilan Pill Timer saat merekam: [ 🔴 Stop | 00:15 ]
+                // Tampilan Pill Timer saat merekam: [ 🔴 00:15 ]
                 Surface(
                     modifier = Modifier
-                        .height(38.dp)
-                        .shadow(6.dp, RoundedCornerShape(19.dp))
+                        .height(30.dp)
+                        .shadow(4.dp, RoundedCornerShape(15.dp))
                         .clickable { onStopRecording() },
-                    shape = RoundedCornerShape(19.dp),
+                    shape = RoundedCornerShape(15.dp),
                     color = Color(0xE6B3261E),
                     tonalElevation = 4.dp
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Stop,
                             contentDescription = "Stop Record",
                             tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = formatDuration(recordingDurationSeconds),
                             color = Color.White,
-                            fontSize = 13.sp
+                            fontSize = 11.sp
                         )
                     }
                 }
             } else {
-                // Tombol Bubble Normal: Ukuran pas (46 dp)
+                // Tombol Bubble Normal: Mungil & elegan (36 dp)
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
-                        .shadow(6.dp, CircleShape)
+                        .size(36.dp)
+                        .shadow(4.dp, CircleShape)
                         .clip(CircleShape)
                         .background(Color(0xFF2196F3))
                         .clickable { isExpanded = !isExpanded },
@@ -142,7 +142,7 @@ fun FloatingBubbleView(
                         imageVector = Icons.Default.Videocam,
                         contentDescription = "Menu / Rekam",
                         tint = Color.White,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }

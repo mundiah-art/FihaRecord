@@ -75,7 +75,7 @@ class AutoClipProcessor(
         private const val MAX_CLIP_SEC = 50.0
         private const val MIN_SUB_PART_SEC = 12.0
         private const val MIN_TOTAL_CLIP_SEC = 28.0
-        private const val PRICE_SAFETY_MARGIN_SEC = 0.10
+        private const val PRICE_SAFETY_MARGIN_SEC = 0.0
 
         // Kamus Kosakata Live Shopping Indonesia untuk Whisper (agar "LD", "BB", "rayon twill", "75 ribu" tidak salah dengar)
         private const val WHISPER_LIVE_FASHION_PROMPT =
@@ -85,21 +85,16 @@ class AutoClipProcessor(
             "viscose, katun, rajut, knit, blouse, kemeja, gamis, one set, dress, kulot, jumbo, all size, tujuh puluh, " +
             "delapan puluh, sembilan puluh, seratus."
 
-        // Pola kata harga/promo eksplisit (selalu diblokir di semua mode)
-        private val EXPLICIT_PRICE_PATTERNS = listOf(
-            Regex("\\b(?:harga|harganya|seharga|nominal|rupiah|rp\\.?|idr|ribu|ribuan|rb\\b|cepek|gocap|goban|seceng|tebus\\s+murah|murce|under\\s+\\d+|di\\s+bawah\\s+\\d+)\\b", RegexOption.IGNORE_CASE) to "harga/nominal",
-            Regex("\\b(?:diskon|promo|promosi|cashback|voucher|kupon|potongan\\s+harga|flash\\s+sale|sale|deal|harga\\s+normal|harga\\s+live|harga\\s+coret|turun\\s+harga)\\b", RegexOption.IGNORE_CASE) to "promo/diskon"
+        // Filter sangat longgar: HANYA menangkap penyebutan ANGKA HARGA UANG (nominal rupiah/ribuan/slang nominal)
+        private val PRICE_NUMBER_PATTERNS = listOf(
+            Regex("\\b(?:rp\\.?\\s*\\d+|\\d+\\s*(?:rb|ribu|ribuan|rupiah|idr|k)\\b|cepek|gocap|goban|seceng)\\b", RegexOption.IGNORE_CASE) to "angka harga",
+            Regex("\\b(?:dua|tiga|empat|lima|enam|tujuh|tuju|delapan|lapan|sembilan|seratus|sepuluh|sebelas)(?:\\s+(?:puluh|pulu|ratus|belas))?(?:\\s+(?:satu|dua|tiga|empat|lima|enam|tujuh|tuju|delapan|lapan|sembilan))?\\s+(?:ribu|ribuan|rb|rupiah)\\b", RegexOption.IGNORE_CASE) to "angka harga lisan"
         )
 
-        // Pola penawaran harga sebelum angka (hanya diblokir jika TIDAK menyebut ukuran/warna/pcs)
+        // Pola penawaran + angka tanpa kata "ribu" (hanya jika tidak menyebut ukuran/warna/pcs)
         private val OFFER_PRICE_PATTERN = Regex(
-            "\\b(?:hemat|cuma|hanya|seharga|mulai\\s+dari|turun\\s+jadi|kena\\s+di|bayar|gak\\s+nyampe|nggak\\s+nyampe|ga\\s+sampai)\\s+(?:\\d{2,6}|(?:dua|tiga|empat|lima|enam|tujuh|tuju|delapan|lapan|sembilan|seratus|cepek|gocap|goban)(?:\\s+(?:puluh|pulu|ratus|ribu|lima|satu|dua|tiga|empat|enam|tujuh|delapan|sembilan))*)\\b",
+            "\\b(?:seharga|cuma|hanya|under|di\\s+bawah)\\s+(?:\\d{2,6}|(?:dua|tiga|empat|lima|enam|tujuh|tuju|delapan|lapan|sembilan|seratus)(?:\\s+(?:puluh|pulu|ratus|lima|satu|dua|tiga|empat|enam|tujuh|delapan|sembilan))*)\\b",
             RegexOption.IGNORE_CASE
-        )
-
-        // Pola tambahan khusus Mode Standar (lokasi pengiriman)
-        private val EXTRA_STANDARD_FORBIDDEN_PATTERNS = listOf(
-            Regex("\\b(?:lokasi\\s+pengiriman|pengiriman\\s+dari|dikirim\\s+dari|kirim\\s+dari|asal\\s+pengiriman|gudang\\s+di|berlokasi\\s+di)\\b", RegexOption.IGNORE_CASE) to "lokasi pengiriman"
         )
 
         // Pola konteks ukuran fisik & varian (BB/TB/LD/LP/PB/etalase/warna) agar angka ukuran TIDAK salah dianggap harga
@@ -116,29 +111,21 @@ class AutoClipProcessor(
     }
 
     /**
-     * Deteksi Harga Kontekstual (Lapis 1 - Regex Presisi, Tidak Over-Strict):
-     * - Hanya memblokir kata harga/promo yang jelas-jelas eksplisit.
-     * - Untuk angka lisan tanpa kata "ribu"/"rupiah" (misal "tujuh puluh" saja), diserahkan ke Qwen AI
-     *   agar bisa membaca konteks kalimat sebelum & sesudahnya (supaya BB 70 / LD 110 tidak ikut terblokir).
+     * Deteksi Angka Harga Saja (Longgar):
+     * Hanya memblokir penyebutan angka nominal harga uang. Kata umum seperti promo/diskon/murah tetap lolos.
      */
     private fun hasPriceOrPromoWords(text: String): String? {
-        for ((regex, label) in EXPLICIT_PRICE_PATTERNS) {
+        for ((regex, label) in PRICE_NUMBER_PATTERNS) {
             if (regex.containsMatchIn(text)) return label
         }
         if (!SIZE_CONTEXT_REGEX.containsMatchIn(text) && OFFER_PRICE_PATTERN.containsMatchIn(text)) {
-            return "penawaran harga"
+            return "angka harga"
         }
         return null
     }
 
     private fun hasForbiddenWords(text: String, includeStandardExtras: Boolean = true): String? {
-        hasPriceOrPromoWords(text)?.let { return it }
-        if (includeStandardExtras) {
-            for ((regex, label) in EXTRA_STANDARD_FORBIDDEN_PATTERNS) {
-                if (regex.containsMatchIn(text)) return label
-            }
-        }
-        return null
+        return hasPriceOrPromoWords(text)
     }
 
     private fun hasForbiddenCaptionWords(text: String): String? {
@@ -532,12 +519,10 @@ class AutoClipProcessor(
         }
 
         val priceShieldRules = buildString {
-            append("TUGAS DETEKSI HARGA KONTEKSTUAL (PRESISI, JANGAN TERLALU KETAT):\n")
-            append("- Hasil transkrip Whisper mungkin mengandung typo ('be be' = BB, 'el de' = LD, 'tuju pulu' = 70).\n")
-            append("- Periksa konteks kalimat DENGAN MELIHAT SEGMEN SEBELUM & SESUDAHNYA:\n")
-            append("  * AMAN (JANGAN DIBLOKIR): Angka yang merujuk ke BB (berat badan), TB, LD (lingkar dada), LP, PB, cm, kg, ukuran/size, jumlah warna/motif, persentase bahan (misal 100% katun), atau nomor etalase — termasuk jika kata 'BB'/'LD' ada di segmen sebelumnya lalu angka 'tujuh puluh' ada di segmen berikutnya.\n")
-            append("  * BAHAYA HARGA (MASUKKAN KE price_segment_ids): HANYA segmen yang BENAR-BENAR JELAS menyebut harga uang, nominal rupiah, diskon, promo, voucher, atau harga lisan tanpa 'ribu' (seperti 'cuma tujuh puluh aja', 'dari sembilan puluh jadi enam lima'). Jika ragu, anggap AMAN.\n")
-            append("- Masukkan HANYA ID segmen yang pasti BAHAYA HARGA / [TERLARANG] ke \"price_segment_ids\":[...], dan jangan pilih ID tersebut ke dalam \"clips\".\n\n")
+            append("FILTER ANGKA HARGA (LONGGAR — HANYA ANGKA HARGA UANG SAJA):\n")
+            append("- HANYA tandai segmen ke \"price_segment_ids\" jika host BENAR-BENAR menyebut ANGKA NOMINAL HARGA UANG (seperti '75 ribu', 'Rp 80.000', 'cuma tujuh puluh aja', 'gocap', 'cepek').\n")
+            append("- JANGAN memblokir kata 'promo', 'diskon', 'voucher', 'murah', atau angka ukuran (BB/TB/LD/cm/kg/warna/etalase). Itu semua AMAN.\n")
+            append("- Jangan terlalu ketat: jika ragu apakah itu angka harga atau bukan, anggap AMAN.\n\n")
         }
 
         val prompt = if (isSingleSuperHook) {

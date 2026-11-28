@@ -244,7 +244,6 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
                         windowManager.updateViewLayout(bubbleComposeView, bubbleParams)
                     },
-                    onExpandChanged = { _ -> },
                     onStartRecording = {
                         val permIntent = Intent(this@FloatingOverlayService, CapturePermissionActivity::class.java).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

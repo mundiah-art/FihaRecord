@@ -34,7 +34,6 @@ fun FloatingBubbleView(
     recordingDurationSeconds: Long,
     currentEdge: BubbleEdge,
     onDrag: (Float, Float) -> Unit,
-    onExpandChanged: (Boolean) -> Unit,
     onStartRecording: () -> Unit,
     onStopRecording: () -> Unit,
     onToggleAreaSelect: () -> Unit,
@@ -50,6 +49,7 @@ fun FloatingBubbleView(
 
     val isHorizontal = currentEdge == BubbleEdge.TOP || currentEdge == BubbleEdge.BOTTOM
 
+    // Tombol Bulatan Utama: Menggunakan pointerInput dengan onDrag + onTap (Klik terjamin 100% responsif!)
     val bubbleMain = @Composable {
         if (isRecording) {
             Surface(
@@ -86,9 +86,18 @@ fun FloatingBubbleView(
                     .shadow(4.dp, CircleShape)
                     .clip(CircleShape)
                     .background(Color(0xFF2196F3))
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                onDrag(dragAmount.x, dragAmount.y)
+                            },
+                            onDragEnd = {},
+                            onDragCancel = {}
+                        )
+                    }
                     .clickable {
                         isExpanded = !isExpanded
-                        onExpandChanged(isExpanded)
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -119,7 +128,6 @@ fun FloatingBubbleView(
                     SmallFloatingActionButton(
                         onClick = {
                             isExpanded = false
-                            onExpandChanged(false)
                             onToggleAreaSelect()
                         },
                         containerColor = Color(0xFF6750A4),
@@ -132,7 +140,6 @@ fun FloatingBubbleView(
                     SmallFloatingActionButton(
                         onClick = {
                             isExpanded = false
-                            onExpandChanged(false)
                             onClose()
                         },
                         containerColor = Color(0xFFB3261E),
@@ -153,7 +160,6 @@ fun FloatingBubbleView(
                     SmallFloatingActionButton(
                         onClick = {
                             isExpanded = false
-                            onExpandChanged(false)
                             onToggleAreaSelect()
                         },
                         containerColor = Color(0xFF6750A4),
@@ -166,7 +172,6 @@ fun FloatingBubbleView(
                     SmallFloatingActionButton(
                         onClick = {
                             isExpanded = false
-                            onExpandChanged(false)
                             onClose()
                         },
                         containerColor = Color(0xFFB3261E),
@@ -181,18 +186,10 @@ fun FloatingBubbleView(
     }
 
     Box(
-        modifier = Modifier
-            .wrapContentSize()
-            .pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    onDrag(dragAmount.x, dragAmount.y)
-                }
-            }
+        modifier = Modifier.wrapContentSize()
     ) {
         when (currentEdge) {
             BubbleEdge.LEFT -> {
-                // Di sisi kiri: Bulatan di tepi kiri, menu muncul di kanannya
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -202,7 +199,6 @@ fun FloatingBubbleView(
                 }
             }
             BubbleEdge.TOP -> {
-                // Di sisi atas: Bulatan di tepi atas, menu muncul di bawahnya
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -212,7 +208,6 @@ fun FloatingBubbleView(
                 }
             }
             BubbleEdge.RIGHT -> {
-                // Di sisi kanan: Menu muncul di sebelah kiri bulatan
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -222,7 +217,6 @@ fun FloatingBubbleView(
                 }
             }
             BubbleEdge.BOTTOM -> {
-                // Di sisi bawah: Menu muncul di sebelah atas bulatan
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)

@@ -72,6 +72,10 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     private var recordingDurationSeconds by mutableLongStateOf(0L)
     private var currentEdge by mutableStateOf(BubbleEdge.LEFT)
 
+    // Menyimpan koordinat jangkar bulatan bubble (bukan pojok window yang bergeser)
+    private var anchorX = 10
+    private var anchorY = 300
+
     private var timerHandler: Handler? = null
     private var timerRunnable: Runnable? = null
 
@@ -147,11 +151,42 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         }
     }
 
+    private fun dpToPx(dp: Float): Int {
+        val density = resources.displayMetrics.density
+        return (dp * density).toInt()
+    }
+
+    private fun updateWindowPosition(isExpanded: Boolean) {
+        val menuSizePx = dpToPx(76f) // Perkiraan panjang menu expand (~2 tombol kecil)
+
+        when (currentEdge) {
+            BubbleEdge.RIGHT -> {
+                // Di kanan: Jika expand, geser window ke kiri sebesar menuSizePx agar bulatan utama TETAP di anchorX
+                bubbleParams.x = if (isExpanded) (anchorX - menuSizePx).coerceAtLeast(0) else anchorX
+                bubbleParams.y = anchorY
+            }
+            BubbleEdge.BOTTOM -> {
+                // Di bawah: Jika expand, geser window ke atas sebesar menuSizePx agar bulatan utama TETAP di anchorY
+                bubbleParams.x = anchorX
+                bubbleParams.y = if (isExpanded) (anchorY - menuSizePx).coerceAtLeast(0) else anchorY
+            }
+            else -> {
+                // Di LEFT atau TOP: Titik pojok kiri-atas window sama dengan bulatan utama, tidak perlu geser window!
+                bubbleParams.x = anchorX
+                bubbleParams.y = anchorY
+            }
+        }
+        windowManager.updateViewLayout(bubbleComposeView, bubbleParams)
+    }
+
     private fun showFloatingBubble() {
         if (bubbleComposeView != null) return
 
         val metrics = DisplayMetrics()
         windowManager.defaultDisplay.getRealMetrics(metrics)
+
+        anchorX = 10
+        anchorY = metrics.heightPixels / 3
 
         bubbleParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -161,11 +196,11 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 10
-            y = metrics.heightPixels / 3
+            x = anchorX
+            y = anchorY
         }
 
-        currentEdge = detectEdge(bubbleParams.x, bubbleParams.y, metrics.widthPixels, metrics.heightPixels)
+        currentEdge = detectEdge(anchorX, anchorY, metrics.widthPixels, metrics.heightPixels)
 
         bubbleComposeView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@FloatingOverlayService)
@@ -180,11 +215,16 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                         val screenM = DisplayMetrics()
                         windowManager.defaultDisplay.getRealMetrics(screenM)
 
-                        bubbleParams.x = (bubbleParams.x + dx.toInt()).coerceIn(0, screenM.widthPixels - 40)
-                        bubbleParams.y = (bubbleParams.y + dy.toInt()).coerceIn(0, screenM.heightPixels - 40)
+                        anchorX = (anchorX + dx.toInt()).coerceIn(0, screenM.widthPixels - dpToPx(40f))
+                        anchorY = (anchorY + dy.toInt()).coerceIn(0, screenM.heightPixels - dpToPx(40f))
 
-                        currentEdge = detectEdge(bubbleParams.x, bubbleParams.y, screenM.widthPixels, screenM.heightPixels)
+                        currentEdge = detectEdge(anchorX, anchorY, screenM.widthPixels, screenM.heightPixels)
+                        bubbleParams.x = anchorX
+                        bubbleParams.y = anchorY
                         windowManager.updateViewLayout(bubbleComposeView, bubbleParams)
+                    },
+                    onExpandChanged = { isExpanded ->
+                        updateWindowPosition(isExpanded)
                     },
                     onStartRecording = {
                         val permIntent = Intent(this@FloatingOverlayService, CapturePermissionActivity::class.java).apply {

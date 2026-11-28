@@ -34,6 +34,7 @@ fun FloatingBubbleView(
     recordingDurationSeconds: Long,
     currentEdge: BubbleEdge,
     onDrag: (Float, Float) -> Unit,
+    onExpandChanged: (isExpanded: Boolean) -> Unit,
     onStartRecording: () -> Unit,
     onStopRecording: () -> Unit,
     onToggleAreaSelect: () -> Unit,
@@ -49,6 +50,139 @@ fun FloatingBubbleView(
 
     val isHorizontal = currentEdge == BubbleEdge.TOP || currentEdge == BubbleEdge.BOTTOM
 
+    // Tombol Bubble Utama (Pusat jangkar)
+    val bubbleMain = @Composable {
+        if (isRecording) {
+            Surface(
+                modifier = Modifier
+                    .height(30.dp)
+                    .shadow(4.dp, RoundedCornerShape(15.dp))
+                    .clickable { onStopRecording() },
+                shape = RoundedCornerShape(15.dp),
+                color = Color(0xE6B3261E),
+                tonalElevation = 4.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Stop,
+                        contentDescription = "Stop Record",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = formatDuration(recordingDurationSeconds),
+                        color = Color.White,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .shadow(4.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(Color(0xFF2196F3))
+                    .clickable {
+                        isExpanded = !isExpanded
+                        onExpandChanged(isExpanded)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Videocam,
+                    contentDescription = "Menu / Rekam",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+
+    // Menu Aksi Expand
+    val menuActions = @Composable {
+        AnimatedVisibility(
+            visible = isExpanded && !isRecording,
+            enter = fadeIn() + scaleIn(),
+            exit = fadeOut() + scaleOut()
+        ) {
+            if (isHorizontal) {
+                Row(
+                    modifier = Modifier
+                        .background(Color(0xDD1F1F1F), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SmallFloatingActionButton(
+                        onClick = {
+                            isExpanded = false
+                            onExpandChanged(false)
+                            onToggleAreaSelect()
+                        },
+                        containerColor = Color(0xFF6750A4),
+                        contentColor = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(Icons.Default.Crop, contentDescription = "Pilih Area", modifier = Modifier.size(16.dp))
+                    }
+
+                    SmallFloatingActionButton(
+                        onClick = {
+                            isExpanded = false
+                            onExpandChanged(false)
+                            onClose()
+                        },
+                        containerColor = Color(0xFFB3261E),
+                        contentColor = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Tutup", modifier = Modifier.size(16.dp))
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .background(Color(0xDD1F1F1F), RoundedCornerShape(18.dp))
+                        .padding(vertical = 6.dp, horizontal = 3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SmallFloatingActionButton(
+                        onClick = {
+                            isExpanded = false
+                            onExpandChanged(false)
+                            onToggleAreaSelect()
+                        },
+                        containerColor = Color(0xFF6750A4),
+                        contentColor = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(Icons.Default.Crop, contentDescription = "Pilih Area", modifier = Modifier.size(16.dp))
+                    }
+
+                    SmallFloatingActionButton(
+                        onClick = {
+                            isExpanded = false
+                            onExpandChanged(false)
+                            onClose()
+                        },
+                        containerColor = Color(0xFFB3261E),
+                        contentColor = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Tutup", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    // Box Utama: Drag gesture ditautkan ke sini
     Box(
         modifier = Modifier
             .wrapContentSize()
@@ -59,154 +193,29 @@ fun FloatingBubbleView(
                 }
             }
     ) {
-        // Tombol Bubble Utama
-        val bubbleMain = @Composable {
-            if (isRecording) {
-                Surface(
-                    modifier = Modifier
-                        .height(30.dp)
-                        .shadow(4.dp, RoundedCornerShape(15.dp))
-                        .clickable { onStopRecording() },
-                    shape = RoundedCornerShape(15.dp),
-                    color = Color(0xE6B3261E),
-                    tonalElevation = 4.dp
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Stop,
-                            contentDescription = "Stop Record",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = formatDuration(recordingDurationSeconds),
-                            color = Color.White,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .shadow(4.dp, CircleShape)
-                        .clip(CircleShape)
-                        .background(Color(0xFF2196F3))
-                        .clickable { isExpanded = !isExpanded },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Videocam,
-                        contentDescription = "Menu / Rekam",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
-
-        // Menu Aksi Expand
-        val menuActions = @Composable {
-            AnimatedVisibility(
-                visible = isExpanded && !isRecording,
-                enter = fadeIn() + scaleIn(),
-                exit = fadeOut() + scaleOut()
-            ) {
-                if (isHorizontal) {
-                    // Posisi ATAS / BAWAH -> Melebar secara HORIZONTAL
-                    Row(
-                        modifier = Modifier
-                            .background(Color(0xDD1F1F1F), RoundedCornerShape(18.dp))
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        SmallFloatingActionButton(
-                            onClick = {
-                                isExpanded = false
-                                onToggleAreaSelect()
-                            },
-                            containerColor = Color(0xFF6750A4),
-                            contentColor = Color.White,
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(Icons.Default.Crop, contentDescription = "Pilih Area", modifier = Modifier.size(16.dp))
-                        }
-
-                        SmallFloatingActionButton(
-                            onClick = {
-                                isExpanded = false
-                                onClose()
-                            },
-                            containerColor = Color(0xFFB3261E),
-                            contentColor = Color.White,
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Tutup", modifier = Modifier.size(16.dp))
-                        }
-                    }
-                } else {
-                    // Posisi KANAN / KIRI -> Memanjang secara VERTIKAL
-                    Column(
-                        modifier = Modifier
-                            .background(Color(0xDD1F1F1F), RoundedCornerShape(18.dp))
-                            .padding(vertical = 6.dp, horizontal = 3.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        SmallFloatingActionButton(
-                            onClick = {
-                                isExpanded = false
-                                onToggleAreaSelect()
-                            },
-                            containerColor = Color(0xFF6750A4),
-                            contentColor = Color.White,
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(Icons.Default.Crop, contentDescription = "Pilih Area", modifier = Modifier.size(16.dp))
-                        }
-
-                        SmallFloatingActionButton(
-                            onClick = {
-                                isExpanded = false
-                                onClose()
-                            },
-                            containerColor = Color(0xFFB3261E),
-                            contentColor = Color.White,
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Tutup", modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-            }
-        }
-
-        // Tata Letak Adaptif Menyesuaikan Posisi Tepi Layar
         when (currentEdge) {
-            BubbleEdge.TOP -> {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            BubbleEdge.LEFT -> {
+                // Di sisi kiri: Bubble tetap di kiri (posisi tetap), menu expand ke arah kanan
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     bubbleMain()
                     menuActions()
                 }
             }
-            BubbleEdge.BOTTOM -> {
+            BubbleEdge.TOP -> {
+                // Di sisi atas: Bubble tetap di atas (posisi tetap), menu expand ke arah bawah
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    menuActions()
                     bubbleMain()
+                    menuActions()
                 }
             }
             BubbleEdge.RIGHT -> {
+                // Di sisi kanan: Bubble tetap di paling kanan, menu expand ke kiri
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -215,13 +224,14 @@ fun FloatingBubbleView(
                     bubbleMain()
                 }
             }
-            BubbleEdge.LEFT -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+            BubbleEdge.BOTTOM -> {
+                // Di sisi bawah: Bubble tetap di paling bawah, menu expand ke atas
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    bubbleMain()
                     menuActions()
+                    bubbleMain()
                 }
             }
         }

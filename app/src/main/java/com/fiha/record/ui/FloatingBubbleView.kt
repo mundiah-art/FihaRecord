@@ -1,6 +1,5 @@
 package com.fiha.record.ui
 
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,14 +12,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -34,8 +32,7 @@ enum class BubbleEdge {
 }
 
 /**
- * Komponen khusus HANYA untuk Bulatan Utama / Timer / Kapsul AutoClip.
- * Dipasang di WindowManager independen dengan desain Glassmorphic Studio & Glowing Ring.
+ * Floating Bubble bergaya Android 16 Material You (Clean Tonal Monochrome, tenang & tidak ramai warna).
  */
 @Composable
 fun MainBubbleWindowView(
@@ -57,33 +54,11 @@ fun MainBubbleWindowView(
 
     val isHorizontalEdge = currentEdge == BubbleEdge.TOP || currentEdge == BubbleEdge.BOTTOM
 
-    val infiniteTransition = rememberInfiniteTransition(label = "bubbleAnim")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
-
     if (isProcessingAutoClip) {
         Surface(
             modifier = Modifier
                 .height(34.dp)
-                .shadow(10.dp, RoundedCornerShape(17.dp))
-                .border(
-                    width = 1.2.dp,
-                    brush = Brush.horizontalGradient(
-                        listOf(
-                            Color(0xFF38BDF8).copy(alpha = pulseAlpha),
-                            Color(0xFFA855F7),
-                            Color(0xFFF43F5E).copy(alpha = pulseAlpha)
-                        )
-                    ),
-                    shape = RoundedCornerShape(17.dp)
-                )
+                .shadow(4.dp, RoundedCornerShape(17.dp))
                 .pointerInput(Unit) {
                     detectDragGestures(
                         onDrag = { change, dragAmount ->
@@ -96,95 +71,65 @@ fun MainBubbleWindowView(
                 }
                 .clickable { onToggleTerminalLog() },
             shape = RoundedCornerShape(17.dp),
-            color = Color.Transparent
+            color = Color(0xFF1E2229)
         ) {
             Row(
-                modifier = Modifier
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color(0xF01E1B4B),
-                                Color(0xF03B0764),
-                                Color(0xF04C1D95)
-                            )
-                        )
-                    )
-                    .padding(horizontal = 10.dp),
+                modifier = Modifier.padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 CircularProgressIndicator(
-                    color = Color(0xFF38BDF8),
-                    strokeWidth = 2.2.dp,
-                    modifier = Modifier.size(14.dp)
+                    color = Color(0xFFA8C7FA),
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(13.dp)
                 )
                 Text(
                     text = autoClipStatusText.ifBlank { "AutoClip..." },
-                    color = Color.White,
+                    color = Color(0xFFE3E3E3),
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold
+                    fontWeight = FontWeight.Medium
                 )
                 Box(
                     modifier = Modifier
                         .size(20.dp)
                         .clip(CircleShape)
-                        .background(Color(0x33FFFFFF))
+                        .background(Color(0xFF2E333D))
                         .clickable { onToggleExpand() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
                         contentDescription = "Menu",
-                        tint = Color.White,
+                        tint = Color(0xFFC4C7C5),
                         modifier = Modifier.size(13.dp)
                     )
                 }
             }
         }
     } else if (countdownRemaining > 0) {
-        val countScale by infiniteTransition.animateFloat(
-            initialValue = 0.94f,
-            targetValue = 1.06f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(500, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "countScale"
-        )
         Box(
             modifier = Modifier
-                .size(42.dp)
-                .scale(countScale)
-                .shadow(10.dp, CircleShape)
+                .size(40.dp)
+                .shadow(4.dp, CircleShape)
                 .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFFFF5E7E), Color(0xFFE11D48))
-                    )
-                )
-                .border(2.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+                .background(Color(0xFF1E2229))
+                .border(1.5.dp, Color(0xFFA8C7FA), CircleShape)
                 .clickable { onStopRecording() },
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = countdownRemaining.toString(),
-                color = Color.White,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.ExtraBold
+                color = Color(0xFFE3E3E3),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold
             )
         }
     } else if (isRecording) {
         if (isHorizontalEdge) {
-            // Di tepi ATAS / BAWAH: Kapsul Timer HORIZONTAL Glassmorphic
             Surface(
                 modifier = Modifier
-                    .height(30.dp)
-                    .shadow(8.dp, RoundedCornerShape(15.dp))
-                    .border(
-                        1.dp,
-                        Color(0xFFFF5E7E).copy(alpha = 0.7f),
-                        RoundedCornerShape(15.dp)
-                    )
+                    .height(28.dp)
+                    .shadow(3.dp, RoundedCornerShape(14.dp))
                     .pointerInput(Unit) {
                         detectDragGestures(
                             onDrag = { change, dragAmount ->
@@ -196,41 +141,33 @@ fun MainBubbleWindowView(
                         )
                     }
                     .clickable { onStopRecording() },
-                shape = RoundedCornerShape(15.dp),
-                color = Color(0xE6181824)
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF1E2229)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    // Glowing pulsing REC dot
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
+                            .size(7.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFFF43F5E).copy(alpha = pulseAlpha))
+                            .background(Color(0xFFF28B82))
                     )
                     Text(
                         text = formatDuration(recordingDurationSeconds),
-                        color = Color.White,
+                        color = Color(0xFFE3E3E3),
                         fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
         } else {
-            // Di tepi KIRI / KANAN: Kapsul Timer VERTIKAL Glassmorphic
             Surface(
                 modifier = Modifier
-                    .width(30.dp)
-                    .shadow(8.dp, RoundedCornerShape(15.dp))
-                    .border(
-                        1.dp,
-                        Color(0xFFFF5E7E).copy(alpha = 0.7f),
-                        RoundedCornerShape(15.dp)
-                    )
+                    .width(28.dp)
+                    .shadow(3.dp, RoundedCornerShape(14.dp))
                     .pointerInput(Unit) {
                         detectDragGestures(
                             onDrag = { change, dragAmount ->
@@ -242,63 +179,46 @@ fun MainBubbleWindowView(
                         )
                     }
                     .clickable { onStopRecording() },
-                shape = RoundedCornerShape(15.dp),
-                color = Color(0xE6181824)
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF1E2229)
             ) {
                 Column(
                     modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    // Glowing pulsing REC dot
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
+                            .size(7.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFFF43F5E).copy(alpha = pulseAlpha))
+                            .background(Color(0xFFF28B82))
                     )
                     Text(
                         text = formatMinutes(recordingDurationSeconds),
-                        color = Color.White,
+                        color = Color(0xFFE3E3E3),
                         fontSize = 10.sp,
                         lineHeight = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Medium
                     )
                     Text(
                         text = formatSeconds(recordingDurationSeconds),
-                        color = Color(0xFFFF8FA3),
+                        color = Color(0xFFC4C7C5),
                         fontSize = 10.sp,
                         lineHeight = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
         }
     } else {
-        // Bulatan Utama Idle: Desain Lensa Kamera Studio (sesuai App Icon baru!)
+        // Bulatan Utama Android 16: Tonal Dark Surface + Minimalist Accent Dot
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .shadow(8.dp, CircleShape)
+                .size(36.dp)
+                .shadow(4.dp, CircleShape)
                 .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            Color(0xFF1E1B4B),
-                            Color(0xFF31104F),
-                            Color(0xFF0F172A)
-                        )
-                    )
-                )
-                .border(
-                    width = 1.5.dp,
-                    brush = Brush.linearGradient(
-                        listOf(Color(0xFF38BDF8), Color(0xFFA855F7), Color(0xFFF43F5E))
-                    ),
-                    shape = CircleShape
-                )
+                .background(Color(0xFF1E2229))
+                .border(1.dp, Color(0xFF3C4043), CircleShape)
                 .pointerInput(Unit) {
                     detectDragGestures(
                         onDrag = { change, dragAmount ->
@@ -312,24 +232,18 @@ fun MainBubbleWindowView(
                 .clickable { onToggleExpand() },
             contentAlignment = Alignment.Center
         ) {
-            // Cincin Lensa Dalam
             Box(
                 modifier = Modifier
-                    .size(24.dp)
+                    .size(18.dp)
                     .clip(CircleShape)
-                    .border(1.2.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                    .border(1.5.dp, Color(0xFFD3E3FD), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                // Inti Lensa Merah Muda-Merah (Record Core)
                 Box(
                     modifier = Modifier
-                        .size(14.dp)
+                        .size(8.dp)
                         .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFFFF5E7E), Color(0xFFE11D48))
-                            )
-                        )
+                        .background(Color(0xFFA8C7FA))
                 )
             }
         }
@@ -337,7 +251,7 @@ fun MainBubbleWindowView(
 }
 
 /**
- * Komponen khusus HANYA untuk Menu Expand (4 ikon modern dengan kapsul Frosted Dark Glass).
+ * Menu Expand bergaya Android 16 Quick Settings Pill (Seragam, bersih, monokrom tonal).
  */
 @Composable
 fun ExpandedMenuWindowView(
@@ -349,43 +263,33 @@ fun ExpandedMenuWindowView(
 ) {
     val isHorizontal = currentEdge == BubbleEdge.TOP || currentEdge == BubbleEdge.BOTTOM
 
-    val glassModifier = Modifier
-        .shadow(10.dp, RoundedCornerShape(20.dp))
-        .clip(RoundedCornerShape(20.dp))
-        .background(
-            Brush.linearGradient(
-                listOf(Color(0xF2131622), Color(0xF21E1B38))
-            )
-        )
-        .border(
-            width = 1.dp,
-            brush = Brush.linearGradient(
-                listOf(Color(0x6638BDF8), Color(0x66A855F7), Color(0x44F43F5E))
-            ),
-            shape = RoundedCornerShape(20.dp)
-        )
+    val containerMod = Modifier
+        .shadow(6.dp, RoundedCornerShape(22.dp))
+        .clip(RoundedCornerShape(22.dp))
+        .background(Color(0xFF1E2229))
+        .border(1.dp, Color(0xFF333740), RoundedCornerShape(22.dp))
 
     @Composable
-    fun MenuActionOrb(
+    fun TonalMenuButton(
         icon: ImageVector,
         desc: String,
-        gradientColors: List<Color>,
+        isDestructive: Boolean = false,
         onClick: () -> Unit
     ) {
+        val bg = if (isDestructive) Color(0xFF3C2525) else Color(0xFF2B303A)
+        val tint = if (isDestructive) Color(0xFFF28B82) else Color(0xFFD3E3FD)
         Box(
             modifier = Modifier
-                .size(31.dp)
-                .shadow(4.dp, CircleShape)
+                .size(32.dp)
                 .clip(CircleShape)
-                .background(Brush.linearGradient(gradientColors))
-                .border(0.8.dp, Color.White.copy(alpha = 0.3f), CircleShape)
+                .background(bg)
                 .clickable { onClick() },
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = desc,
-                tint = Color.White,
+                tint = tint,
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -393,71 +297,31 @@ fun ExpandedMenuWindowView(
 
     if (isHorizontal) {
         Row(
-            modifier = glassModifier.padding(horizontal = 7.dp, vertical = 5.dp),
+            modifier = containerMod.padding(horizontal = 6.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            MenuActionOrb(
-                icon = Icons.Default.CropFree,
-                desc = "Pilih Area",
-                gradientColors = listOf(Color(0xFF8B5CF6), Color(0xFF6D28D9)),
-                onClick = onToggleAreaSelect
-            )
-            MenuActionOrb(
-                icon = Icons.Default.Terminal,
-                desc = "Log Terminal",
-                gradientColors = listOf(Color(0xFF10B981), Color(0xFF059669)),
-                onClick = onToggleTerminalLog
-            )
-            MenuActionOrb(
-                icon = Icons.Default.Tune,
-                desc = "Pengaturan",
-                gradientColors = listOf(Color(0xFF38BDF8), Color(0xFF2563EB)),
-                onClick = onOpenSettings
-            )
-            MenuActionOrb(
-                icon = Icons.Default.PowerSettingsNew,
-                desc = "Tutup",
-                gradientColors = listOf(Color(0xFFF43F5E), Color(0xFFBE123C)),
-                onClick = onClose
-            )
+            TonalMenuButton(Icons.Outlined.CropFree, "Pilih Area", onClick = onToggleAreaSelect)
+            TonalMenuButton(Icons.Outlined.Terminal, "Log Terminal", onClick = onToggleTerminalLog)
+            TonalMenuButton(Icons.Outlined.Settings, "Pengaturan", onClick = onOpenSettings)
+            TonalMenuButton(Icons.Outlined.Close, "Tutup", isDestructive = true, onClick = onClose)
         }
     } else {
         Column(
-            modifier = glassModifier.padding(vertical = 7.dp, horizontal = 5.dp),
+            modifier = containerMod.padding(vertical = 6.dp, horizontal = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            MenuActionOrb(
-                icon = Icons.Default.CropFree,
-                desc = "Pilih Area",
-                gradientColors = listOf(Color(0xFF8B5CF6), Color(0xFF6D28D9)),
-                onClick = onToggleAreaSelect
-            )
-            MenuActionOrb(
-                icon = Icons.Default.Terminal,
-                desc = "Log Terminal",
-                gradientColors = listOf(Color(0xFF10B981), Color(0xFF059669)),
-                onClick = onToggleTerminalLog
-            )
-            MenuActionOrb(
-                icon = Icons.Default.Tune,
-                desc = "Pengaturan",
-                gradientColors = listOf(Color(0xFF38BDF8), Color(0xFF2563EB)),
-                onClick = onOpenSettings
-            )
-            MenuActionOrb(
-                icon = Icons.Default.PowerSettingsNew,
-                desc = "Tutup",
-                gradientColors = listOf(Color(0xFFF43F5E), Color(0xFFBE123C)),
-                onClick = onClose
-            )
+            TonalMenuButton(Icons.Outlined.CropFree, "Pilih Area", onClick = onToggleAreaSelect)
+            TonalMenuButton(Icons.Outlined.Terminal, "Log Terminal", onClick = onToggleTerminalLog)
+            TonalMenuButton(Icons.Outlined.Settings, "Pengaturan", onClick = onOpenSettings)
+            TonalMenuButton(Icons.Outlined.Close, "Tutup", isDestructive = true, onClick = onClose)
         }
     }
 }
 
 /**
- * Jendela Floating Terminal Log Console (Cyberpunk Studio Console) yang bisa digeser, di-clear, dan di-minimize.
+ * Jendela Floating Terminal Log bergaya Android 16 Surface (Bersih, netral, mudah dibaca).
  */
 @Composable
 fun FloatingTerminalLogWindowView(
@@ -478,101 +342,71 @@ fun FloatingTerminalLogWindowView(
 
     Surface(
         modifier = Modifier
-            .width(336.dp)
-            .height(256.dp)
-            .shadow(16.dp, RoundedCornerShape(16.dp))
-            .border(
-                width = 1.2.dp,
-                brush = Brush.linearGradient(
-                    listOf(Color(0xFF38BDF8), Color(0xFFA855F7), Color(0xFF30363D))
-                ),
-                shape = RoundedCornerShape(16.dp)
-            ),
-        shape = RoundedCornerShape(16.dp),
-        color = Color(0xF50B0F17)
+            .width(332.dp)
+            .height(248.dp)
+            .shadow(8.dp, RoundedCornerShape(20.dp))
+            .border(1.dp, Color(0xFF333740), RoundedCornerShape(20.dp)),
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xFF15181E)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Header Bar ala Terminal Studio
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(Color(0xFF161B26), Color(0xFF1E1B36))
-                        )
-                    )
+                    .background(Color(0xFF1E2229))
                     .pointerInput(Unit) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
                             onDrag(dragAmount.x, dragAmount.y)
                         }
                     }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(Color(0xFFFF5F56)))
-                Spacer(modifier = Modifier.width(5.dp))
-                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(Color(0xFFFFBD2E)))
-                Spacer(modifier = Modifier.width(5.dp))
-                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(Color(0xFF27C93F)))
-                Spacer(modifier = Modifier.width(9.dp))
+                Icon(
+                    imageVector = Icons.Outlined.Terminal,
+                    contentDescription = null,
+                    tint = Color(0xFFA8C7FA),
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
 
                 Text(
-                    text = if (isRunning) "autoclip@fiha:~ [$statusText]" else "autoclip@fiha:~ [ready]",
-                    color = Color(0xFFE2E8F0),
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
+                    text = if (isRunning) "Log Proses • $statusText" else "Log Proses • Selesai",
+                    color = Color(0xFFE3E3E3),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f)
                 )
 
-                if (isRunning) {
-                    CircularProgressIndicator(
-                        color = Color(0xFF38BDF8),
-                        strokeWidth = 1.8.dp,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-
-                // Tombol Clear Log
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0x22FFFFFF))
-                        .clickable { onClear() },
-                    contentAlignment = Alignment.Center
+                IconButton(
+                    onClick = onClear,
+                    modifier = Modifier.size(24.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.DeleteSweep,
+                        imageVector = Icons.Outlined.DeleteOutline,
                         contentDescription = "Bersihkan Log",
-                        tint = Color(0xFF94A3B8),
-                        modifier = Modifier.size(14.dp)
+                        tint = Color(0xFF9AA0A6),
+                        modifier = Modifier.size(15.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(4.dp))
 
-                // Tombol Minimize
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0x3338BDF8))
-                        .clickable { onMinimize() },
-                    contentAlignment = Alignment.Center
+                IconButton(
+                    onClick = onMinimize,
+                    modifier = Modifier.size(24.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Remove,
                         contentDescription = "Minimize",
-                        tint = Color(0xFF38BDF8),
-                        modifier = Modifier.size(15.dp)
+                        tint = Color(0xFFE3E3E3),
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
 
-            HorizontalDivider(color = Color(0xFF262C3A), thickness = 1.dp)
+            HorizontalDivider(color = Color(0xFF282C34), thickness = 1.dp)
 
             if (logs.isEmpty()) {
                 Box(
@@ -581,40 +415,29 @@ fun FloatingTerminalLogWindowView(
                         .padding(14.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.Terminal,
-                            contentDescription = null,
-                            tint = Color(0xFF475569),
-                            modifier = Modifier.size(26.dp)
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "$ menunggu proses AutoClip selesai rekam...",
-                            color = Color(0xFF64748B),
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
+                    Text(
+                        text = "Belum ada log proses.",
+                        color = Color(0xFF8E918F),
+                        fontSize = 12.sp
+                    )
                 }
             } else {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     itemsIndexed(logs) { _, line ->
                         val lineColor = when {
-                            "[ERROR" in line || "[GAGAL" in line -> Color(0xFFFF7B72)
-                            "[WARN" in line || "[ROLLING" in line -> Color(0xFFFBBF24)
-                            "[OK]" in line || "100% OK" in line || "SELESAI" in line -> Color(0xFF4ADE80)
+                            "[ERROR" in line || "[GAGAL" in line -> Color(0xFFF28B82)
+                            "[WARN" in line || "[ROLLING" in line -> Color(0xFFFDD663)
+                            "[OK]" in line || "100% OK" in line || "SELESAI" in line -> Color(0xFF81C995)
                             line.startsWith("[1/5]") || line.startsWith("[2/5]") ||
                                     line.startsWith("[3/5]") || line.startsWith("[4/5]") ||
-                                    line.startsWith("[5/5]") -> Color(0xFF38BDF8)
-                            line.startsWith("===") -> Color(0xFFC084FC)
-                            else -> Color(0xFFCBD5E1)
+                                    line.startsWith("[5/5]") -> Color(0xFFA8C7FA)
+                            else -> Color(0xFFC4C7C5)
                         }
                         Text(
                             text = line,

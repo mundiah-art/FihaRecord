@@ -2,6 +2,7 @@ package com.fiha.record.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,10 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +50,7 @@ class SettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val repo = SettingsRepository(this)
         setContent {
+            val context = LocalContext.current
             var themeMode by remember { mutableStateOf(repo.themeMode) }
             val systemDark = isSystemInDarkTheme()
             val useDark = when (themeMode) {
@@ -58,29 +59,42 @@ class SettingsActivity : ComponentActivity() {
                 AppThemeMode.LIGHT -> false
             }
 
-            val colorScheme = if (useDark) {
-                darkColorScheme(
-                    primary = Color(0xFF38BDF8),
-                    secondary = Color(0xFFA855F7),
-                    tertiary = Color(0xFFF43F5E),
-                    background = Color(0xFF090C14),
-                    surface = Color(0xFF121723),
-                    surfaceVariant = Color(0xFF1C2334),
-                    onBackground = Color(0xFFF1F5F9),
-                    onSurface = Color(0xFFF1F5F9),
-                    onSurfaceVariant = Color(0xFF94A3B8)
+            // Android 16 Material You Dynamic Tonal Palette (mengikuti warna wallpaper sistem di Android 12+,
+            // atau fallback ke palet Pixel Material 3 Tonal Blue yang tenang dan bersih)
+            val colorScheme = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && useDark -> dynamicDarkColorScheme(context)
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !useDark -> dynamicLightColorScheme(context)
+                useDark -> darkColorScheme(
+                    primary = Color(0xFFA8C7FA),
+                    onPrimary = Color(0xFF062E6F),
+                    primaryContainer = Color(0xFF0842A0),
+                    onPrimaryContainer = Color(0xFFD3E3FD),
+                    secondary = Color(0xFFBFC6DC),
+                    onSecondary = Color(0xFF293041),
+                    secondaryContainer = Color(0xFF3F4759),
+                    onSecondaryContainer = Color(0xFFDBE2F9),
+                    background = Color(0xFF111318),
+                    surface = Color(0xFF111318),
+                    surfaceVariant = Color(0xFF1E2025),
+                    onBackground = Color(0xFFE2E2E9),
+                    onSurface = Color(0xFFE2E2E9),
+                    onSurfaceVariant = Color(0xFFC4C6D0)
                 )
-            } else {
-                lightColorScheme(
-                    primary = Color(0xFF2563EB),
-                    secondary = Color(0xFF7C3AED),
-                    tertiary = Color(0xFFE11D48),
-                    background = Color(0xFFF4F6FB),
-                    surface = Color(0xFFFFFFFF),
-                    surfaceVariant = Color(0xFFE8EEF7),
-                    onBackground = Color(0xFF0F172A),
-                    onSurface = Color(0xFF0F172A),
-                    onSurfaceVariant = Color(0xFF64748B)
+                else -> lightColorScheme(
+                    primary = Color(0xFF0B57D0),
+                    onPrimary = Color(0xFFFFFFFF),
+                    primaryContainer = Color(0xFFD3E3FD),
+                    onPrimaryContainer = Color(0xFF041E49),
+                    secondary = Color(0xFF565E71),
+                    onSecondary = Color(0xFFFFFFFF),
+                    secondaryContainer = Color(0xFFDBE2F9),
+                    onSecondaryContainer = Color(0xFF131C2B),
+                    background = Color(0xFFF7F9FF),
+                    surface = Color(0xFFF7F9FF),
+                    surfaceVariant = Color(0xFFECEEF4),
+                    onBackground = Color(0xFF191C20),
+                    onSurface = Color(0xFF191C20),
+                    onSurfaceVariant = Color(0xFF44474E)
                 )
             }
 
@@ -96,6 +110,27 @@ class SettingsActivity : ComponentActivity() {
                 )
             }
         }
+    }
+}
+
+/**
+ * Bentuk kartu grup ala Android 16 Settings:
+ * Item paling atas punya sudut atas 24.dp & bawah 6.dp,
+ * Item tengah punya sudut 6.dp,
+ * Item paling bawah punya sudut atas 6.dp & bawah 24.dp,
+ * dipisahkan jarak tipis 2.dp antar item.
+ */
+enum class GroupItemPosition {
+    SINGLE, TOP, MIDDLE, BOTTOM
+}
+
+@Composable
+fun groupItemShape(position: GroupItemPosition): Shape {
+    return when (position) {
+        GroupItemPosition.SINGLE -> RoundedCornerShape(24.dp)
+        GroupItemPosition.TOP -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+        GroupItemPosition.MIDDLE -> RoundedCornerShape(6.dp)
+        GroupItemPosition.BOTTOM -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
     }
 }
 
@@ -143,7 +178,6 @@ fun SettingsScreen(
     var showApiKeyDialog by remember { mutableStateOf(false) }
     var showQwenModelDialog by remember { mutableStateOf(false) }
 
-    // Audio permission launcher
     val audioPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { _ -> }
@@ -163,89 +197,21 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Custom Studio Brand Badge (matching new Adaptive Icon)
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .shadow(6.dp, RoundedCornerShape(12.dp))
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            Color(0xFF1E1B4B),
-                                            Color(0xFF3B0764),
-                                            Color(0xFF0F172A)
-                                        )
-                                    )
-                                )
-                                .border(
-                                    width = 1.2.dp,
-                                    brush = Brush.linearGradient(
-                                        listOf(Color(0xFF38BDF8), Color(0xFFA855F7), Color(0xFFF43F5E))
-                                    ),
-                                    shape = RoundedCornerShape(12.dp)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(Color(0xFFFF5E7E), Color(0xFFE11D48))
-                                            )
-                                        )
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "FihaRecord",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f),
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text(
-                                        text = "STUDIO",
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = 0.8.sp,
-                                        color = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "Screen Cropper • AI AutoClip • SLSR",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                actions = {
+                navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "Tutup"
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Kembali"
                         )
                     }
+                },
+                title = {
+                    Text(
+                        text = "Setelan FihaRecord",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
@@ -259,289 +225,197 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // ==================== HERO STATUS DASHBOARD BANNER ====================
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .shadow(8.dp, RoundedCornerShape(22.dp))
-                    .border(
-                        width = 1.dp,
-                        brush = Brush.horizontalGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f),
-                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)
-                            )
-                        ),
-                        shape = RoundedCornerShape(22.dp)
-                    ),
-                shape = RoundedCornerShape(22.dp),
-                color = Color.Transparent
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
-                                    MaterialTheme.colorScheme.surface
-                                )
-                            )
-                        )
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Konfigurasi Aktif",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "${videoRes.label.substringBefore(" ")} • ${videoMbps}Mbps • ${videoFps}FPS",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Audio: ${audioMode.label}  |  AutoClip: ${if (autoClipEnabled) "ON (${autoClipKeys.size} Key)" else "OFF"}",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        MaterialTheme.colorScheme.primary,
-                                        MaterialTheme.colorScheme.secondary
-                                    )
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (autoClipEnabled) Icons.Outlined.AutoAwesome else Icons.Outlined.Videocam,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-            }
             // ==================== KATEGORI 1: VIDEO ====================
-            SettingsCategoryCard(title = "Video") {
-                // - Pengaturan Audio
-                SettingSectionHeader(
-                    icon = Icons.Outlined.GraphicEq,
-                    title = "Pengaturan Audio",
-                    subtitle = audioMode.label
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val audioItems = listOf(
-                        Triple(AudioSourceMode.MIC, Icons.Outlined.Mic, "Microphone"),
-                        Triple(AudioSourceMode.INTERNAL, Icons.Outlined.Speaker, "Internal"),
-                        Triple(AudioSourceMode.INTERNAL_AND_MIC, Icons.Outlined.SettingsVoice, "Int + Mic"),
-                        Triple(AudioSourceMode.MUTE, Icons.Outlined.VolumeOff, "Mute")
+            Android16CategorySection(title = "Video") {
+                // Item 1 (TOP): Pengaturan Audio
+                Android16GroupCard(position = GroupItemPosition.TOP) {
+                    Android16SettingRowHeader(
+                        icon = Icons.Outlined.GraphicEq,
+                        title = "Pengaturan audio",
+                        subtitle = audioMode.label
                     )
 
-                    audioItems.forEach { (mode, icon, label) ->
-                        val isSelected = audioMode == mode
-                        val scale by animateFloatAsState(
-                            targetValue = if (isSelected) 1.03f else 1f,
-                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-                            label = "audioScale"
-                        )
-                        val bgColor by animateColorAsState(
-                            targetValue = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            label = "audioBg"
-                        )
-                        val borderColor by animateColorAsState(
-                            targetValue = if (isSelected) MaterialTheme.colorScheme.primary
-                            else Color.Transparent,
-                            label = "audioBorder"
-                        )
-                        val contentColor by animateColorAsState(
-                            targetValue = if (isSelected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            label = "audioContent"
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // 4 Pilihan Audio dengan icon + teks di bawahnya (Tonal Material You)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val audioItems = listOf(
+                            Triple(AudioSourceMode.MIC, Icons.Outlined.Mic, "Microphone"),
+                            Triple(AudioSourceMode.INTERNAL, Icons.Outlined.Speaker, "Internal"),
+                            Triple(AudioSourceMode.INTERNAL_AND_MIC, Icons.Outlined.SettingsVoice, "Int + Mic"),
+                            Triple(AudioSourceMode.MUTE, Icons.Outlined.VolumeOff, "Mute")
                         )
 
+                        audioItems.forEach { (mode, icon, label) ->
+                            val isSelected = audioMode == mode
+                            val containerBg by animateColorAsState(
+                                targetValue = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                                else MaterialTheme.colorScheme.background.copy(alpha = 0.55f),
+                                label = "audioBg"
+                            )
+                            val contentCol by animateColorAsState(
+                                targetValue = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                label = "audioCol"
+                            )
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(containerBg)
+                                    .clickable { selectAudioMode(mode) }
+                                    .padding(vertical = 12.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = contentCol,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = contentCol,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Item 2 (BOTTOM): Pengaturan Video
+                Android16GroupCard(
+                    position = GroupItemPosition.BOTTOM,
+                    onClick = { isVideoExpanded = !isVideoExpanded }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Android16TonalIcon(Icons.Outlined.Tune)
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Pengaturan video",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${videoRes.label} • $videoMbps Mbps • $videoFps FPS",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = if (isVideoExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = "Expand",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = isVideoExpanded,
+                        enter = expandVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
                         Column(
                             modifier = Modifier
-                                .weight(1f)
-                                .scale(scale)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(bgColor)
-                                .border(1.5.dp, borderColor, RoundedCornerShape(14.dp))
-                                .clickable { selectAudioMode(mode) }
-                                .padding(vertical = 12.dp, horizontal = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .fillMaxWidth()
+                                .padding(top = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = label,
-                                tint = contentColor,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Text(
-                                text = label,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = contentColor,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                )
-
-                // - Pengaturan Video (Expandable)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { isVideoExpanded = !isVideoExpanded }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    MinimalSettingIcon(Icons.Outlined.Tune)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Pengaturan Video",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "${videoRes.label} • $videoMbps Mbps • $videoFps FPS",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Icon(
-                        imageVector = if (isVideoExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                        contentDescription = "Expand",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = isVideoExpanded,
-                    enter = expandVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        // Resolusi
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "Resolusi Video",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                VideoResolutionOption.entries.forEach { res ->
-                                    val selected = videoRes == res
-                                    PillOptionChip(
-                                        text = res.label.substringBefore(" "),
-                                        selected = selected,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            videoRes = res
-                                            repo.videoResolution = res
-                                        }
-                                    )
+                            // Resolusi
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Resolusi",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    VideoResolutionOption.entries.forEach { res ->
+                                        TonalSegChip(
+                                            text = res.label.substringBefore(" "),
+                                            selected = videoRes == res,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                videoRes = res
+                                                repo.videoResolution = res
+                                            }
+                                        )
+                                    }
                                 }
                             }
-                        }
 
-                        // Kualitas (Mbps)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "Kualitas Bitrate (Mbps)",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            val mbpsOptions = listOf(4, 6, 8, 12, 16, 24)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                mbpsOptions.forEach { mbps ->
-                                    PillOptionChip(
-                                        text = "${mbps}M",
-                                        selected = videoMbps == mbps,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            videoMbps = mbps
-                                            repo.videoBitrateMbps = mbps
-                                        }
-                                    )
+                            // Kualitas (Mbps)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Kualitas Bitrate (Mbps)",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                val mbpsOptions = listOf(4, 6, 8, 12, 16, 24)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    mbpsOptions.forEach { mbps ->
+                                        TonalSegChip(
+                                            text = "${mbps}M",
+                                            selected = videoMbps == mbps,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                videoMbps = mbps
+                                                repo.videoBitrateMbps = mbps
+                                            }
+                                        )
+                                    }
                                 }
                             }
-                        }
 
-                        // Frame Rate (FPS)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "Frame Rate (FPS)",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            val fpsOptions = listOf(24, 30, 48, 60)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                fpsOptions.forEach { fps ->
-                                    PillOptionChip(
-                                        text = "$fps FPS",
-                                        selected = videoFps == fps,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            videoFps = fps
-                                            repo.videoFps = fps
-                                        }
-                                    )
+                            // Frame Rate (FPS)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Frame Rate (FPS)",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                val fpsOptions = listOf(24, 30, 48, 60)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    fpsOptions.forEach { fps ->
+                                        TonalSegChip(
+                                            text = "$fps FPS",
+                                            selected = videoFps == fps,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                videoFps = fps
+                                                repo.videoFps = fps
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -550,185 +424,170 @@ fun SettingsScreen(
             }
 
             // ==================== KATEGORI 2: KONTROL ====================
-            SettingsCategoryCard(title = "Kontrol") {
-                // - Hitung Mundur
-                val countdownLabel = if (countdownSec == 0) "Off (Langsung Rekam)" else "$countdownSec Detik"
-                SettingSectionHeader(
-                    icon = Icons.Outlined.Timer,
-                    title = "Hitung Mundur",
-                    subtitle = countdownLabel
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val presets = listOf(
-                        Pair("Off", 0),
-                        Pair("3s", 3),
-                        Pair("5s", 5),
-                        Pair("10s", 10)
+            Android16CategorySection(title = "Kontrol") {
+                // Item 1 (TOP): Hitung Mundur
+                Android16GroupCard(position = GroupItemPosition.TOP) {
+                    val countdownLabel = if (countdownSec == 0) "Nonaktif (Langsung rekam)" else "$countdownSec detik sebelum mulai"
+                    Android16SettingRowHeader(
+                        icon = Icons.Outlined.Timer,
+                        title = "Hitung mundur",
+                        subtitle = countdownLabel
                     )
-                    presets.forEach { (label, sec) ->
-                        val isSelected = !isCountdownCustom && countdownSec == sec
-                        PillOptionChip(
-                            text = label,
-                            selected = isSelected,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                isCountdownCustom = false
-                                countdownSec = sec
-                                repo.isCountdownCustom = false
-                                repo.countdownSeconds = sec
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val presets = listOf(
+                            Pair("Off", 0),
+                            Pair("3s", 3),
+                            Pair("5s", 5),
+                            Pair("10s", 10)
+                        )
+                        presets.forEach { (label, sec) ->
+                            val isSelected = !isCountdownCustom && countdownSec == sec
+                            TonalSegChip(
+                                text = label,
+                                selected = isSelected,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    isCountdownCustom = false
+                                    countdownSec = sec
+                                    repo.isCountdownCustom = false
+                                    repo.countdownSeconds = sec
+                                }
+                            )
+                        }
+
+                        TonalSegChip(
+                            text = if (isCountdownCustom) "${countdownSec}s" else "Custom",
+                            selected = isCountdownCustom,
+                            modifier = Modifier.weight(1.2f),
+                            onClick = { showCustomCountdownDialog = true }
+                        )
+                    }
+                }
+
+                // Item 2 (BOTTOM): Rekaman Berdurasi
+                Android16GroupCard(position = GroupItemPosition.BOTTOM) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Android16TonalIcon(Icons.Outlined.AvTimer)
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Rekaman berdurasi",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            val durSummary = if (timedEnabled) {
+                                String.format("Berhenti otomatis pada %02d:%02d:%02d", timedHours, timedMinutes, timedSeconds)
+                            } else {
+                                "Nonaktif"
+                            }
+                            Text(
+                                text = durSummary,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = timedEnabled,
+                            onCheckedChange = {
+                                timedEnabled = it
+                                repo.isTimedRecordingEnabled = it
                             }
                         )
                     }
 
-                    PillOptionChip(
-                        text = if (isCountdownCustom) "${countdownSec}s" else "Custom",
-                        selected = isCountdownCustom,
-                        modifier = Modifier.weight(1.2f),
-                        onClick = { showCustomCountdownDialog = true }
-                    )
-                }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                )
-
-                // - Rekaman Berdurasi (Pin Koper / Suitcase Lock Wheel)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    MinimalSettingIcon(Icons.Outlined.av_timer())
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Rekaman Berdurasi",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        val durSummary = if (timedEnabled) {
-                            String.format("Otomatis berhenti: %02d:%02d:%02d", timedHours, timedMinutes, timedSeconds)
-                        } else {
-                            "Nonaktif (Rekam tanpa batas waktu)"
-                        }
-                        Text(
-                            text = durSummary,
-                            fontSize = 12.sp,
-                            color = if (timedEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = timedEnabled,
-                        onCheckedChange = {
-                            timedEnabled = it
-                            repo.isTimedRecordingEnabled = it
-                        }
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = timedEnabled,
-                    enter = expandVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    AnimatedVisibility(
+                        visible = timedEnabled,
+                        enter = expandVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
                     ) {
-                        SuitcaseLockWheelContainer(
-                            columns = listOf(
-                                WheelColumnData(
-                                    label = "JAM",
-                                    range = 0..23,
-                                    selectedValue = timedHours,
-                                    onValueChanged = {
-                                        timedHours = it
-                                        repo.timedRecordingHours = it
-                                    }
-                                ),
-                                WheelColumnData(
-                                    label = "MENIT",
-                                    range = 0..59,
-                                    selectedValue = timedMinutes,
-                                    onValueChanged = {
-                                        timedMinutes = it
-                                        repo.timedRecordingMinutes = it
-                                    }
-                                ),
-                                WheelColumnData(
-                                    label = "DETIK",
-                                    range = 0..59,
-                                    selectedValue = timedSeconds,
-                                    onValueChanged = {
-                                        timedSeconds = it
-                                        repo.timedRecordingSeconds = it
-                                    }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            SuitcaseLockWheelContainer(
+                                columns = listOf(
+                                    WheelColumnData(
+                                        label = "JAM",
+                                        range = 0..23,
+                                        selectedValue = timedHours,
+                                        onValueChanged = {
+                                            timedHours = it
+                                            repo.timedRecordingHours = it
+                                        }
+                                    ),
+                                    WheelColumnData(
+                                        label = "MENIT",
+                                        range = 0..59,
+                                        selectedValue = timedMinutes,
+                                        onValueChanged = {
+                                            timedMinutes = it
+                                            repo.timedRecordingMinutes = it
+                                        }
+                                    ),
+                                    WheelColumnData(
+                                        label = "DETIK",
+                                        range = 0..59,
+                                        selectedValue = timedSeconds,
+                                        onValueChanged = {
+                                            timedSeconds = it
+                                            repo.timedRecordingSeconds = it
+                                        }
+                                    )
                                 )
                             )
-                        )
+                        }
                     }
                 }
             }
 
             // ==================== KATEGORI 3: SPESIAL ====================
-            SettingsCategoryCard(title = "Spesial") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+            Android16CategorySection(title = "Spesial") {
+                Android16GroupCard(
+                    position = if (autoClipEnabled) GroupItemPosition.TOP else GroupItemPosition.SINGLE
                 ) {
-                    MinimalSettingIcon(
-                        icon = Icons.Outlined.AutoAwesome,
-                        tint = MaterialTheme.colorScheme.secondary
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Android16TonalIcon(Icons.Outlined.AutoAwesome)
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "AutoClip AI + SLSR",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                text = "AutoClip",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = "GROQ",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
+                            Text(
+                                text = if (autoClipEnabled) {
+                                    "Otomatis potong klip hook & SLSR setelah selesai rekam"
+                                } else {
+                                    "Transkrip Groq Whisper Turbo + Qwen + TikTok SLSR"
+                                },
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        Text(
-                            text = if (autoClipEnabled) {
-                                "Aktif • Otomatis potong hook & injeksi SLSR selesai rekam"
-                            } else {
-                                "Potong otomatis pakai Whisper Turbo + Qwen + TikTok SLSR"
-                            },
-                            fontSize = 12.sp,
-                            color = if (autoClipEnabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                        Switch(
+                            checked = autoClipEnabled,
+                            onCheckedChange = {
+                                autoClipEnabled = it
+                                repo.isAutoClipEnabled = it
+                            }
                         )
                     }
-                    Switch(
-                        checked = autoClipEnabled,
-                        onCheckedChange = {
-                            autoClipEnabled = it
-                            repo.isAutoClipEnabled = it
-                        }
-                    )
                 }
 
                 AnimatedVisibility(
@@ -736,346 +595,275 @@ fun SettingsScreen(
                     enter = expandVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // - Multi API Key Groq (Rolling Key)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surface)
-                                .clickable { showApiKeyDialog = true }
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        // Sub-item 1: Multi API Key Groq
+                        Android16GroupCard(
+                            position = GroupItemPosition.MIDDLE,
+                            onClick = { showApiKeyDialog = true }
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Key,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Multi API Key Groq (Rolling)",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (autoClipKeys.isEmpty()) {
-                                        "Belum ada API Key (Ketuk untuk tambah)"
-                                    } else {
-                                        "${autoClipKeys.size} Slot API Key aktif • Otomatis rolling saat limit"
-                                    },
-                                    fontSize = 11.sp,
-                                    color = if (autoClipKeys.isEmpty()) Color(0xFFE53935) else MaterialTheme.colorScheme.primary
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Android16TonalIcon(Icons.Outlined.Key)
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "API Key Groq (Multi-Key Rolling)",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (autoClipKeys.isEmpty()) {
+                                            "Belum ada API key"
+                                        } else {
+                                            "${autoClipKeys.size} key tersimpan • Otomatis rolling jika error/limit"
+                                        },
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Outlined.ChevronRight,
-                                contentDescription = "Kelola Key",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
 
-                        // - Model LLM Qwen & Transkrip Whisper
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surface)
-                                .clickable { showQwenModelDialog = true }
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        // Sub-item 2: Model LLM Qwen
+                        Android16GroupCard(
+                            position = GroupItemPosition.MIDDLE,
+                            onClick = { showQwenModelDialog = true }
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Memory,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Engine AI (Whisper + Qwen)",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "whisper-large-v3-turbo • $autoClipQwenModel",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.primary
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Android16TonalIcon(Icons.Outlined.Memory)
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Model AI & Transkrip",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "whisper-large-v3-turbo • $autoClipQwenModel",
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = "Ubah Model",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
                         }
 
-                        // - Toggle Injeksi TikTok SLSR & Copy Caption Gboard
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PillOptionChip(
-                                text = if (autoClipSlsr) "SLSR: ON" else "SLSR: OFF",
-                                selected = autoClipSlsr,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    autoClipSlsr = !autoClipSlsr
-                                    repo.isAutoClipSlsrEnabled = autoClipSlsr
+                        // Sub-item 3: Auto-Open Log Terminal & Opsi SLSR/Caption
+                        Android16GroupCard(position = GroupItemPosition.BOTTOM) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Android16TonalIcon(Icons.Outlined.Terminal)
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Buka log terminal otomatis",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Tampilkan proses pasca-rekam (bisa di-minimize)",
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                            )
-                            PillOptionChip(
-                                text = if (autoClipCopyCaption) "Auto-Copy Caption: ON" else "Auto-Copy Caption: OFF",
-                                selected = autoClipCopyCaption,
-                                modifier = Modifier.weight(1.3f),
-                                onClick = {
-                                    autoClipCopyCaption = !autoClipCopyCaption
-                                    repo.isAutoClipCopyCaptionEnabled = autoClipCopyCaption
-                                }
-                            )
-                        }
-
-                        // - Toggle Auto-Open Floating Terminal Log selesai rekam
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surface)
-                                .clickable {
-                                    autoClipAutoOpenTerm = !autoClipAutoOpenTerm
-                                    repo.isAutoClipAutoOpenTerminalEnabled = autoClipAutoOpenTerm
-                                }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Terminal,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Auto-Open Log Terminal",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Buka jendela log otomatis saat selesai rekam (bisa di-minimize)",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                Switch(
+                                    checked = autoClipAutoOpenTerm,
+                                    onCheckedChange = {
+                                        autoClipAutoOpenTerm = it
+                                        repo.isAutoClipAutoOpenTerminalEnabled = it
+                                    }
                                 )
                             }
-                            Switch(
-                                checked = autoClipAutoOpenTerm,
-                                onCheckedChange = {
-                                    autoClipAutoOpenTerm = it
-                                    repo.isAutoClipAutoOpenTerminalEnabled = it
-                                }
-                            )
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TonalSegChip(
+                                    text = if (autoClipSlsr) "Injeksi SLSR: Aktif" else "Injeksi SLSR: Off",
+                                    selected = autoClipSlsr,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        autoClipSlsr = !autoClipSlsr
+                                        repo.isAutoClipSlsrEnabled = autoClipSlsr
+                                    }
+                                )
+                                TonalSegChip(
+                                    text = if (autoClipCopyCaption) "Salin Caption: Aktif" else "Salin Caption: Off",
+                                    selected = autoClipCopyCaption,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        autoClipCopyCaption = !autoClipCopyCaption
+                                        repo.isAutoClipCopyCaptionEnabled = autoClipCopyCaption
+                                    }
+                                )
+                            }
                         }
                     }
                 }
             }
 
             // ==================== KATEGORI 4: LAINNYA ====================
-            SettingsCategoryCard(title = "Lainnya") {
-                // - Lokasi Penyimpanan
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { showStorageDialog = true }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            Android16CategorySection(title = "Lainnya") {
+                // Item 1 (TOP): Lokasi Penyimpanan
+                Android16GroupCard(
+                    position = GroupItemPosition.TOP,
+                    onClick = { showStorageDialog = true }
                 ) {
-                    MinimalSettingIcon(Icons.Outlined.Folder)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Lokasi Penyimpanan",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "/Internal Storage/$storageFolder",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Outlined.ChevronRight,
-                        contentDescription = "Ubah",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                )
-
-                // - Sampah (Auto-delete file hasil setelah waktu terpilih)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    MinimalSettingIcon(Icons.Outlined.DeleteSweep)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Sampah Otomatis",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        val trashDesc = if (trashEnabled) {
-                            "Hapus rekaman otomatis setelah ${trashDays}h ${trashHours}j ${trashMinutes}m"
-                        } else {
-                            "Simpan file permanen (Tidak dihapus otomatis)"
-                        }
-                        Text(
-                            text = trashDesc,
-                            fontSize = 12.sp,
-                            color = if (trashEnabled) Color(0xFFE53935) else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = trashEnabled,
-                        onCheckedChange = {
-                            trashEnabled = it
-                            repo.isAutoTrashEnabled = it
-                        }
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = trashEnabled,
-                    enter = expandVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        SuitcaseLockWheelContainer(
-                            columns = listOf(
-                                WheelColumnData(
-                                    label = "HARI",
-                                    range = 0..30,
-                                    selectedValue = trashDays,
-                                    onValueChanged = {
-                                        trashDays = it
-                                        repo.trashRetentionDays = it
-                                    }
-                                ),
-                                WheelColumnData(
-                                    label = "JAM",
-                                    range = 0..23,
-                                    selectedValue = trashHours,
-                                    onValueChanged = {
-                                        trashHours = it
-                                        repo.trashRetentionHours = it
-                                    }
-                                ),
-                                WheelColumnData(
-                                    label = "MENIT",
-                                    range = 0..59,
-                                    selectedValue = trashMinutes,
-                                    onValueChanged = {
-                                        trashMinutes = it
-                                        repo.trashRetentionMinutes = it
-                                    }
+                        Android16TonalIcon(Icons.Outlined.Folder)
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Lokasi penyimpanan",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "/Internal Storage/$storageFolder",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.ChevronRight,
+                            contentDescription = "Ubah",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Item 2 (MIDDLE): Sampah Otomatis
+                Android16GroupCard(position = GroupItemPosition.MIDDLE) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Android16TonalIcon(Icons.Outlined.DeleteSweep)
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Sampah",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            val trashDesc = if (trashEnabled) {
+                                "Hapus hasil otomatis setelah ${trashDays}h ${trashHours}j ${trashMinutes}m"
+                            } else {
+                                "Nonaktif (Simpan file permanen)"
+                            }
+                            Text(
+                                text = trashDesc,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = trashEnabled,
+                            onCheckedChange = {
+                                trashEnabled = it
+                                repo.isAutoTrashEnabled = it
+                            }
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = trashEnabled,
+                        enter = expandVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            SuitcaseLockWheelContainer(
+                                columns = listOf(
+                                    WheelColumnData(
+                                        label = "HARI",
+                                        range = 0..30,
+                                        selectedValue = trashDays,
+                                        onValueChanged = {
+                                            trashDays = it
+                                            repo.trashRetentionDays = it
+                                        }
+                                    ),
+                                    WheelColumnData(
+                                        label = "JAM",
+                                        range = 0..23,
+                                        selectedValue = trashHours,
+                                        onValueChanged = {
+                                            trashHours = it
+                                            repo.trashRetentionHours = it
+                                        }
+                                    ),
+                                    WheelColumnData(
+                                        label = "MENIT",
+                                        range = 0..59,
+                                        selectedValue = trashMinutes,
+                                        onValueChanged = {
+                                            trashMinutes = it
+                                            repo.trashRetentionMinutes = it
+                                        }
+                                    )
                                 )
                             )
-                        )
+                        }
                     }
                 }
 
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                )
-
-                // - Tema
-                SettingSectionHeader(
-                    icon = Icons.Outlined.Palette,
-                    title = "Tema Aplikasi",
-                    subtitle = currentTheme.label
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val themeItems = listOf(
-                        Triple(AppThemeMode.SYSTEM, Icons.Outlined.SettingsBrightness, "Default Sistem"),
-                        Triple(AppThemeMode.LIGHT, Icons.Outlined.LightMode, "Terang"),
-                        Triple(AppThemeMode.DARK, Icons.Outlined.DarkMode, "Gelap")
+                // Item 3 (BOTTOM): Tema
+                Android16GroupCard(position = GroupItemPosition.BOTTOM) {
+                    Android16SettingRowHeader(
+                        icon = Icons.Outlined.Palette,
+                        title = "Tema",
+                        subtitle = currentTheme.label
                     )
-                    themeItems.forEach { (mode, icon, label) ->
-                        val selected = currentTheme == mode
-                        val bg by animateColorAsState(
-                            targetValue = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            label = "themeBg"
-                        )
-                        val borderCol by animateColorAsState(
-                            targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                            label = "themeBorder"
-                        )
-                        val fg by animateColorAsState(
-                            targetValue = if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            label = "themeFg"
-                        )
 
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(bg)
-                                .border(1.5.dp, borderCol, RoundedCornerShape(12.dp))
-                                .clickable { onThemeChanged(mode) }
-                                .padding(vertical = 10.dp, horizontal = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = label,
-                                tint = fg,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val themeItems = listOf(
+                            Triple(AppThemeMode.SYSTEM, Icons.Outlined.SettingsBrightness, "Default sistem"),
+                            Triple(AppThemeMode.LIGHT, Icons.Outlined.LightMode, "Terang"),
+                            Triple(AppThemeMode.DARK, Icons.Outlined.DarkMode, "Gelap")
+                        )
+                        themeItems.forEach { (mode, _, label) ->
+                            TonalSegChip(
                                 text = label,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = fg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                selected = currentTheme == mode,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onThemeChanged(mode) }
                             )
                         }
                     }
@@ -1091,11 +879,11 @@ fun SettingsScreen(
         var customInput by remember { mutableStateOf(countdownSec.coerceAtLeast(1).toString()) }
         AlertDialog(
             onDismissRequest = { showCustomCountdownDialog = false },
-            title = { Text("Hitung Mundur Custom", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
+            title = { Text("Hitung mundur custom", fontSize = 18.sp, fontWeight = FontWeight.Medium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Masukkan waktu hitung mundur (1 - 120 detik):",
+                        text = "Masukkan durasi hitung mundur (1 - 120 detik):",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1108,7 +896,7 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                Button(
+                TextButton(
                     onClick = {
                         val parsed = (customInput.toIntOrNull() ?: 5).coerceIn(1, 120)
                         countdownSec = parsed
@@ -1132,43 +920,45 @@ fun SettingsScreen(
     // Dialog Lokasi Penyimpanan
     if (showStorageDialog) {
         val folderOptions = listOf(
-            "Movies/FihaRecord",
             "DCIM/FihaRecord",
+            "DCIM",
+            "Movies/FihaRecord",
             "Movies/ScreenRecordings"
         )
         AlertDialog(
             onDismissRequest = { showStorageDialog = false },
-            title = { Text("Pilih Lokasi Penyimpanan", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
+            title = { Text("Lokasi penyimpanan", fontSize = 18.sp, fontWeight = FontWeight.Medium) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     folderOptions.forEach { folder ->
                         val selected = storageFolder == folder
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(
-                                    if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    if (selected) MaterialTheme.colorScheme.secondaryContainer
+                                    else Color.Transparent
                                 )
                                 .clickable {
                                     storageFolder = folder
                                     repo.storageSubfolder = folder
                                     showStorageDialog = false
                                 }
-                                .padding(12.dp),
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Folder,
                                 contentDescription = null,
-                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
                             Text(
                                 text = "/Internal Storage/$folder",
-                                fontSize = 13.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -1188,22 +978,21 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showApiKeyDialog = false },
             title = {
-                Text("Multi API Key Groq (Rolling)", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("API Key Groq (Multi-Key)", fontSize = 18.sp, fontWeight = FontWeight.Medium)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Jika salah satu API Key terkena limit/error, AutoClip otomatis berpindah (rolling) ke slot berikutnya.",
-                        fontSize = 12.sp,
+                        text = "Otomatis rolling ke key berikutnya jika terkena limit/error.",
+                        fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     if (autoClipKeys.isEmpty()) {
                         Text(
-                            text = "Belum ada API Key tersimpan.",
-                            fontSize = 12.sp,
-                            color = Color(0xFFE53935),
-                            fontWeight = FontWeight.SemiBold
+                            text = "Belum ada API key tersimpan.",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.error
                         )
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1216,21 +1005,21 @@ fun SettingsScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Slot #${idx + 1}",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        text = "#${idx + 1}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Spacer(modifier = Modifier.width(10.dp))
                                     Text(
                                         text = masked,
-                                        fontSize = 12.sp,
+                                        fontSize = 13.sp,
                                         modifier = Modifier.weight(1f),
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
@@ -1242,10 +1031,10 @@ fun SettingsScreen(
                                         modifier = Modifier.size(26.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.Delete,
+                                            imageVector = Icons.Outlined.DeleteOutline,
                                             contentDescription = "Hapus Key",
-                                            tint = Color(0xFFE53935),
-                                            modifier = Modifier.size(16.dp)
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
@@ -1257,13 +1046,13 @@ fun SettingsScreen(
                         value = newKeyInput,
                         onValueChange = { newKeyInput = it },
                         label = { Text("Tambah API Key (gsk_...)") },
-                        placeholder = { Text("Bisa paste beberapa key sekaligus") },
+                        placeholder = { Text("Bisa tempel beberapa key sekaligus") },
                         singleLine = false,
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    Button(
+                    FilledTonalButton(
                         onClick = {
                             if (newKeyInput.isNotBlank()) {
                                 repo.addGroqApiKey(newKeyInput)
@@ -1273,9 +1062,9 @@ fun SettingsScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Tambah ke Slot Rolling")
+                        Text("Tambah Key")
                     }
                 }
             },
@@ -1297,32 +1086,28 @@ fun SettingsScreen(
         )
         AlertDialog(
             onDismissRequest = { showQwenModelDialog = false },
-            title = { Text("Model LLM Qwen (Groq)", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
+            title = { Text("Model LLM Qwen (Groq)", fontSize = 18.sp, fontWeight = FontWeight.Medium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Pilih atau ketik ID model Qwen di Groq:",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     modelPresets.forEach { preset ->
+                        val selected = customModel == preset
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(
-                                    if (customModel == preset) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                    if (selected) MaterialTheme.colorScheme.secondaryContainer
+                                    else Color.Transparent
                                 )
                                 .clickable { customModel = preset }
-                                .padding(10.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = preset,
-                                fontSize = 13.sp,
-                                fontWeight = if (customModel == preset) FontWeight.Bold else FontWeight.Normal,
-                                color = if (customModel == preset) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -1336,7 +1121,7 @@ fun SettingsScreen(
                 }
             },
             confirmButton = {
-                Button(
+                TextButton(
                     onClick = {
                         val cleaned = customModel.trim().ifEmpty { SettingsRepository.DEFAULT_QWEN_MODEL }
                         autoClipQwenModel = cleaned
@@ -1356,87 +1141,79 @@ fun SettingsScreen(
     }
 }
 
-private fun Icons.Outlined.av_timer(): ImageVector = Icons.Outlined.AvTimer
-
+/**
+ * Section Kategori ala Android 16 Settings:
+ * Judul kategori dengan huruf normal (Sentence case), warna primary lembut,
+ * diikuti tumpukan kartu grup dengan jarak 2.dp antar kartu.
+ */
 @Composable
-fun SettingsCategoryCard(
+fun Android16CategorySection(
     title: String,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(13.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.secondary
-                            )
-                        )
-                    )
-            )
-            Spacer(modifier = Modifier.width(7.dp))
-            Text(
-                text = title.uppercase(),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.2.sp,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(22.dp)
-                ),
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
-            shadowElevation = 4.dp
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                content = content
-            )
-        }
+        Text(
+            text = title,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 12.dp, bottom = 2.dp)
+        )
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            content = content
+        )
     }
 }
 
 @Composable
-fun MinimalSettingIcon(
-    icon: ImageVector,
-    tint: Color = MaterialTheme.colorScheme.primary
+fun Android16GroupCard(
+    position: GroupItemPosition,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
 ) {
+    val shape = groupItemShape(position)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            content = content
+        )
+    }
+}
+
+/**
+ * Ikon minimalis khas Android 16 Settings (lingkaran tonal lembut atau ikon langsung tanpa warna mencolok)
+ */
+@Composable
+fun Android16TonalIcon(icon: ImageVector) {
     Box(
         modifier = Modifier
             .size(38.dp)
-            .clip(RoundedCornerShape(11.dp))
-            .background(tint.copy(alpha = 0.12f)),
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.55f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = tint,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp)
         )
     }
 }
 
 @Composable
-fun SettingSectionHeader(
+fun Android16SettingRowHeader(
     icon: ImageVector,
     title: String,
     subtitle: String
@@ -1445,54 +1222,54 @@ fun SettingSectionHeader(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MinimalSettingIcon(icon)
-        Spacer(modifier = Modifier.width(12.dp))
+        Android16TonalIcon(icon)
+        Spacer(modifier = Modifier.width(16.dp))
         Column {
             Text(
                 text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = subtitle,
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.primary
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
 }
 
 @Composable
-fun PillOptionChip(
+fun TonalSegChip(
     text: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val bg by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary
-        else MaterialTheme.colorScheme.surfaceVariant,
+        targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer
+        else MaterialTheme.colorScheme.background.copy(alpha = 0.55f),
         label = "chipBg"
     )
     val fg by animateColorAsState(
-        targetValue = if (selected) Color.White
+        targetValue = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
         else MaterialTheme.colorScheme.onSurfaceVariant,
         label = "chipFg"
     )
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(bg)
             .clickable { onClick() }
-            .padding(vertical = 8.dp, horizontal = 6.dp),
+            .padding(vertical = 9.dp, horizontal = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1508,7 +1285,7 @@ data class WheelColumnData(
 )
 
 /**
- * Komponen Roda Putar ala Pin Koper (Suitcase Combination Lock Drum)
+ * Komponen Roda Putar ala Pin Koper dengan warna Tonal Android 16 yang bersih
  */
 @Composable
 fun SuitcaseLockWheelContainer(
@@ -1517,13 +1294,8 @@ fun SuitcaseLockWheelContainer(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                shape = RoundedCornerShape(16.dp)
-            )
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.55f))
             .padding(vertical = 12.dp, horizontal = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -1543,9 +1315,9 @@ fun SuitcaseLockWheelContainer(
                 if (idx < columns.lastIndex) {
                     Text(
                         text = ":",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp)
                     )
                 }
@@ -1600,8 +1372,8 @@ fun SuitcaseDrumWheel(
         Text(
             text = label,
             fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.8.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.6.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(6.dp))
@@ -1610,26 +1382,17 @@ fun SuitcaseDrumWheel(
             modifier = Modifier
                 .width(68.dp)
                 .height(108.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(
-                    width = 1.5.dp,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
-                    shape = RoundedCornerShape(12.dp)
-                ),
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center
         ) {
-            // Highlight slot tengah ala pin koper
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(36.dp)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
-                    .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                        shape = RoundedCornerShape(4.dp)
-                    )
+                    .padding(horizontal = 4.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.secondaryContainer)
             )
 
             LazyColumn(
@@ -1656,10 +1419,10 @@ fun SuitcaseDrumWheel(
                     ) {
                         Text(
                             text = String.format("%02d", itemVal),
-                            fontSize = if (isCenter) 18.sp else 13.sp,
-                            fontWeight = if (isCenter) FontWeight.ExtraBold else FontWeight.Medium,
-                            color = if (isCenter) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                            fontSize = if (isCenter) 17.sp else 13.sp,
+                            fontWeight = if (isCenter) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isCenter) MaterialTheme.colorScheme.onSecondaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                             modifier = Modifier.alpha(if (isCenter) 1f else 0.55f)
                         )
                     }

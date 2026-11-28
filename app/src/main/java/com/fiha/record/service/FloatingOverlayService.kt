@@ -72,6 +72,9 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     private var recordingDurationSeconds by mutableLongStateOf(0L)
     private var currentEdge by mutableStateOf(BubbleEdge.LEFT)
 
+    private var screenWidth = 1080
+    private var screenHeight = 2400
+
     private var timerHandler: Handler? = null
     private var timerRunnable: Runnable? = null
 
@@ -132,11 +135,11 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         return START_STICKY
     }
 
-    private fun detectEdge(x: Int, y: Int, screenWidth: Int, screenHeight: Int): BubbleEdge {
+    private fun detectEdge(x: Int, y: Int, w: Int, h: Int): BubbleEdge {
         val distLeft = x
-        val distRight = (screenWidth - x).coerceAtLeast(0)
+        val distRight = (w - x).coerceAtLeast(0)
         val distTop = y
-        val distBottom = (screenHeight - y).coerceAtLeast(0)
+        val distBottom = (h - y).coerceAtLeast(0)
 
         val minDist = minOf(distLeft, distRight, distTop, distBottom)
         return when (minDist) {
@@ -147,11 +150,39 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         }
     }
 
+    private fun dpToPx(dp: Float): Int {
+        val density = resources.displayMetrics.density
+        return (dp * density).toInt()
+    }
+
+    private fun alignGravityForEdge(edge: BubbleEdge) {
+        when (edge) {
+            BubbleEdge.RIGHT -> {
+                // Di sisi kanan layar: Kunci gravity ke TOP or END/RIGHT!
+                // Dengan ini, saat menu melebar ke kiri, bulatan di sebelah kanan TETAP 100% DIAM di tepi kanan!
+                bubbleParams.gravity = Gravity.TOP or Gravity.END
+            }
+            BubbleEdge.BOTTOM -> {
+                // Di sisi bawah layar: Kunci gravity ke BOTTOM or START!
+                // Saat menu melebar ke atas, bulatan di bawah TETAP 100% DIAM di tepi bawah!
+                bubbleParams.gravity = Gravity.BOTTOM or Gravity.START
+            }
+            else -> {
+                // Di LEFT atau TOP: Kunci ke TOP or START!
+                bubbleParams.gravity = Gravity.TOP or Gravity.START
+            }
+        }
+    }
+
     private fun showFloatingBubble() {
         if (bubbleComposeView != null) return
 
         val metrics = DisplayMetrics()
         windowManager.defaultDisplay.getRealMetrics(metrics)
+        screenWidth = metrics.widthPixels
+        screenHeight = metrics.heightPixels
+
+        currentEdge = BubbleEdge.LEFT
 
         bubbleParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -161,11 +192,9 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 0
-            y = metrics.heightPixels / 3
+            x = 10
+            y = screenHeight / 3
         }
-
-        currentEdge = detectEdge(bubbleParams.x, bubbleParams.y, metrics.widthPixels, metrics.heightPixels)
 
         bubbleComposeView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@FloatingOverlayService)
@@ -179,13 +208,43 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                     onDrag = { dx, dy ->
                         val screenM = DisplayMetrics()
                         windowManager.defaultDisplay.getRealMetrics(screenM)
+                        screenWidth = screenM.widthPixels
+                        screenHeight = screenM.heightPixels
 
-                        bubbleParams.x = (bubbleParams.x + dx.toInt()).coerceIn(0, screenM.widthPixels - 100)
-                        bubbleParams.y = (bubbleParams.y + dy.toInt()).coerceIn(0, screenM.heightPixels - 100)
+                        // Hitung koordinat global absolut (X dari kiri, Y dari atas)
+                        val currentAbsX = if (bubbleParams.gravity and Gravity.END == Gravity.END) {
+                            screenWidth - bubbleParams.x - dpToPx(36f)
+                        } else {
+                            bubbleParams.x
+                        }
+                        val currentAbsY = if (bubbleParams.gravity and Gravity.BOTTOM == Gravity.BOTTOM) {
+                            screenHeight - bubbleParams.y - dpToPx(36f)
+                        } else {
+                            bubbleParams.y
+                        }
 
-                        currentEdge = detectEdge(bubbleParams.x, bubbleParams.y, screenM.widthPixels, screenM.heightPixels)
+                        val newAbsX = (currentAbsX + dx.toInt()).coerceIn(0, screenWidth - dpToPx(36f))
+                        val newAbsY = (currentAbsY + dy.toInt()).coerceIn(0, screenHeight - dpToPx(36f))
+
+                        val newEdge = detectEdge(newAbsX, newAbsY, screenWidth, screenHeight)
+                        currentEdge = newEdge
+                        alignGravityForEdge(newEdge)
+
+                        if (bubbleParams.gravity and Gravity.END == Gravity.END) {
+                            bubbleParams.x = screenWidth - newAbsX - dpToPx(36f)
+                        } else {
+                            bubbleParams.x = newAbsX
+                        }
+
+                        if (bubbleParams.gravity and Gravity.BOTTOM == Gravity.BOTTOM) {
+                            bubbleParams.y = screenHeight - newAbsY - dpToPx(36f)
+                        } else {
+                            bubbleParams.y = newAbsY
+                        }
+
                         windowManager.updateViewLayout(bubbleComposeView, bubbleParams)
                     },
+                    onExpandChanged = { _ -> },
                     onStartRecording = {
                         val permIntent = Intent(this@FloatingOverlayService, CapturePermissionActivity::class.java).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

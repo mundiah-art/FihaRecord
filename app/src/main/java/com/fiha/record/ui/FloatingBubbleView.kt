@@ -21,7 +21,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -35,6 +34,7 @@ fun FloatingBubbleView(
     recordingDurationSeconds: Long,
     currentEdge: BubbleEdge,
     onDrag: (Float, Float) -> Unit,
+    onExpandChanged: (Boolean) -> Unit,
     onStartRecording: () -> Unit,
     onStopRecording: () -> Unit,
     onToggleAreaSelect: () -> Unit,
@@ -50,19 +50,7 @@ fun FloatingBubbleView(
 
     val isHorizontal = currentEdge == BubbleEdge.TOP || currentEdge == BubbleEdge.BOTTOM
 
-    // Box Utama selalu berukuran pas dengan tombol utama (36 dp)
-    // Titik WindowManager TERKUNCI di tombol ini sehingga TIDAK AKAN PERNAH BERGESER!
-    Box(
-        modifier = Modifier
-            .wrapContentSize()
-            .pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    onDrag(dragAmount.x, dragAmount.y)
-                }
-            }
-    ) {
-        // Tombol Bulatan Utama (Jangkar sejati)
+    val bubbleMain = @Composable {
         if (isRecording) {
             Surface(
                 modifier = Modifier
@@ -98,7 +86,10 @@ fun FloatingBubbleView(
                     .shadow(4.dp, CircleShape)
                     .clip(CircleShape)
                     .background(Color(0xFF2196F3))
-                    .clickable { isExpanded = !isExpanded },
+                    .clickable {
+                        isExpanded = !isExpanded
+                        onExpandChanged(isExpanded)
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -109,20 +100,13 @@ fun FloatingBubbleView(
                 )
             }
         }
+    }
 
-        // Menu Aksi Expand Menggunakan absolute offset tanpa mendorong posisi bulatan utama
+    val menuActions = @Composable {
         AnimatedVisibility(
             visible = isExpanded && !isRecording,
             enter = fadeIn() + scaleIn(),
-            exit = fadeOut() + scaleOut(),
-            modifier = Modifier.offset {
-                when (currentEdge) {
-                    BubbleEdge.LEFT -> IntOffset(x = 44.dp.roundToPx(), y = 0)
-                    BubbleEdge.RIGHT -> IntOffset(x = -84.dp.roundToPx(), y = 0)
-                    BubbleEdge.TOP -> IntOffset(x = 0, y = 44.dp.roundToPx())
-                    BubbleEdge.BOTTOM -> IntOffset(x = 0, y = -84.dp.roundToPx())
-                }
-            }
+            exit = fadeOut() + scaleOut()
         ) {
             if (isHorizontal) {
                 Row(
@@ -135,6 +119,7 @@ fun FloatingBubbleView(
                     SmallFloatingActionButton(
                         onClick = {
                             isExpanded = false
+                            onExpandChanged(false)
                             onToggleAreaSelect()
                         },
                         containerColor = Color(0xFF6750A4),
@@ -147,6 +132,7 @@ fun FloatingBubbleView(
                     SmallFloatingActionButton(
                         onClick = {
                             isExpanded = false
+                            onExpandChanged(false)
                             onClose()
                         },
                         containerColor = Color(0xFFB3261E),
@@ -167,6 +153,7 @@ fun FloatingBubbleView(
                     SmallFloatingActionButton(
                         onClick = {
                             isExpanded = false
+                            onExpandChanged(false)
                             onToggleAreaSelect()
                         },
                         containerColor = Color(0xFF6750A4),
@@ -179,6 +166,7 @@ fun FloatingBubbleView(
                     SmallFloatingActionButton(
                         onClick = {
                             isExpanded = false
+                            onExpandChanged(false)
                             onClose()
                         },
                         containerColor = Color(0xFFB3261E),
@@ -187,6 +175,60 @@ fun FloatingBubbleView(
                     ) {
                         Icon(Icons.Default.Close, contentDescription = "Tutup", modifier = Modifier.size(16.dp))
                     }
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .wrapContentSize()
+            .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    onDrag(dragAmount.x, dragAmount.y)
+                }
+            }
+    ) {
+        when (currentEdge) {
+            BubbleEdge.LEFT -> {
+                // Di sisi kiri: Bulatan di tepi kiri, menu muncul di kanannya
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    bubbleMain()
+                    menuActions()
+                }
+            }
+            BubbleEdge.TOP -> {
+                // Di sisi atas: Bulatan di tepi atas, menu muncul di bawahnya
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    bubbleMain()
+                    menuActions()
+                }
+            }
+            BubbleEdge.RIGHT -> {
+                // Di sisi kanan: Menu muncul di sebelah kiri bulatan
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    menuActions()
+                    bubbleMain()
+                }
+            }
+            BubbleEdge.BOTTOM -> {
+                // Di sisi bawah: Menu muncul di sebelah atas bulatan
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    menuActions()
+                    bubbleMain()
                 }
             }
         }

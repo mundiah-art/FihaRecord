@@ -670,6 +670,9 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             val bitrateBps = settingsRepo.videoBitrateMbps * 1_000_000
             val fps = settingsRepo.videoFps
             val audioMode = settingsRepo.audioMode
+            val casPct = settingsRepo.videoCasPercent
+            val unsharpPct = settingsRepo.videoUnsharpPercent
+            val useGlPipeline = hasCustomArea || casPct > 0 || unsharpPct > 0
 
             val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
             val tempFile = File(cacheDir, "temp_FihaRecord_$timeStamp.mp4")
@@ -690,7 +693,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             val encSurface = recorder.inputSurface
                 ?: throw IllegalStateException("Gagal membuat Encoder Surface")
 
-            val targetSurface = if (hasCustomArea) {
+            val targetSurface = if (useGlPipeline) {
                 val cropper = GlScreenCropper(
                     fullWidth = fullWidth,
                     fullHeight = fullHeight,
@@ -698,6 +701,8 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                     cropY = cropY,
                     cropW = videoWidth,
                     cropH = videoHeight,
+                    casPercent = casPct,
+                    unsharpPercent = unsharpPct,
                     encoderSurface = encSurface
                 )
                 glCropper = cropper
@@ -706,8 +711,8 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                 encSurface
             }
 
-            val vDisplayWidth = if (hasCustomArea) fullWidth else videoWidth
-            val vDisplayHeight = if (hasCustomArea) fullHeight else videoHeight
+            val vDisplayWidth = if (useGlPipeline) fullWidth else videoWidth
+            val vDisplayHeight = if (useGlPipeline) fullHeight else videoHeight
 
             recorder.start()
 

@@ -149,6 +149,8 @@ fun SettingsScreen(
     var videoRes by remember { mutableStateOf(repo.videoResolution) }
     var videoMbps by remember { mutableIntStateOf(repo.videoBitrateMbps) }
     var videoFps by remember { mutableIntStateOf(repo.videoFps) }
+    var videoCasPct by remember { mutableIntStateOf(repo.videoCasPercent) }
+    var videoUnsharpPct by remember { mutableIntStateOf(repo.videoUnsharpPercent) }
     var isVideoExpanded by remember { mutableStateOf(false) }
 
     var countdownSec by remember { mutableIntStateOf(repo.countdownSeconds) }
@@ -315,8 +317,12 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                            val filterInfo = buildString {
+                                if (videoCasPct > 0) append(" • CAS $videoCasPct%")
+                                if (videoUnsharpPct > 0) append(" • Unsharp $videoUnsharpPct%")
+                            }
                             Text(
-                                text = "${videoRes.label} • $videoMbps Mbps • $videoFps FPS",
+                                text = "${videoRes.label} • $videoMbps Mbps • $videoFps FPS$filterInfo",
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -419,6 +425,77 @@ fun SettingsScreen(
                                         )
                                     }
                                 }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                            // Slider CAS (Contrast Adaptive Sharpening) Real-Time GPU (0 - 100%)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Ketajaman CAS (GPU Real-Time)",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (videoCasPct == 0) "Off (0%)" else "$videoCasPct% (cas=${String.format("%.2f", videoCasPct / 100f)})",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Slider(
+                                    value = videoCasPct.toFloat(),
+                                    onValueChange = {
+                                        val v = (it / 5f).toInt() * 5
+                                        videoCasPct = v
+                                        repo.videoCasPercent = v
+                                    },
+                                    valueRange = 0f..100f,
+                                    steps = 19
+                                )
+                            }
+
+                            // Slider Unsharp Mask Real-Time GPU (0 - 100%)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Ketajaman Unsharp (GPU Real-Time)",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (videoUnsharpPct == 0) "Off (0%)" else "$videoUnsharpPct% (amount=${String.format("%.2f", (videoUnsharpPct / 100f) * 2.0f)})",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Slider(
+                                    value = videoUnsharpPct.toFloat(),
+                                    onValueChange = {
+                                        val v = (it / 5f).toInt() * 5
+                                        videoUnsharpPct = v
+                                        repo.videoUnsharpPercent = v
+                                    },
+                                    valueRange = 0f..100f,
+                                    steps = 19
+                                )
+                                Text(
+                                    text = "Diproses langsung oleh shader OpenGL saat merekam (Tanpa encode ulang pasca-rekam)",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }

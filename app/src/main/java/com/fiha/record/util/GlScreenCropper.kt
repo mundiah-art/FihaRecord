@@ -10,10 +10,11 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * Hardware-Accelerated OpenGL ES 2.0 Real-Time Video Cropper.
+ * Hardware-Accelerated OpenGL ES 2.0 Real-Time Video Cropper + GPU CAS & Unsharp Shader.
  * Menerima frame full-screen dari VirtualDisplay (MediaProjection) melalui inputSurface,
- * lalu memotong (crop) sesuai koordinat area (uMin, vMin, uMax, vMax) dan menggambarnya
- * langsung ke outputSurface milik MediaRecorder secara real-time (Zero Post-Processing!).
+ * lalu memotong (crop) sekaligus menerapkan filter AMD FidelityFX CAS (Contrast Adaptive Sharpening)
+ * dan Unsharp Mask secara real-time di GPU langsung ke Surface H.264 Hardware Encoder
+ * (100% Zero Post-Processing & Tanpa Encode Ulang setelah selesai rekam!).
  */
 class GlScreenCropper(
     private val fullWidth: Int,
@@ -22,6 +23,8 @@ class GlScreenCropper(
     cropY: Int,
     cropW: Int,
     cropH: Int,
+    casPercent: Int = 0,
+    unsharpPercent: Int = 0,
     private val encoderSurface: Surface
 ) : SurfaceTexture.OnFrameAvailableListener {
 
@@ -41,6 +44,9 @@ class GlScreenCropper(
     private var aPositionLoc: Int = 0
     private var aTexCoordLoc: Int = 0
     private var uSTMatrixLoc: Int = 0
+    private var uTexelSizeLoc: Int = 0
+    private var uCasStrengthLoc: Int = 0
+    private var uUnsharpAmountLoc: Int = 0
 
     private val stMatrix = FloatArray(16)
     private lateinit var vertexBuffer: FloatBuffer
@@ -49,18 +55,17 @@ class GlScreenCropper(
     // Normalized crop coordinates [0..1]
     private val uLeft = (cropX.toFloat() / fullWidth.toFloat()).coerceIn(0f, 1f)
     private val uRight = ((cropX + cropW).toFloat() / fullWidth.toFloat()).coerceIn(0f, 1f)
-    // Di SurfaceTexture Android (dengan stMatrix), sumbu Y dari atas (0) ke bawah (1) atau terbalik tergantung stMatrix.
-    // Ketika memakai vertex Quad standar (-1..1) dan stMatrix dari SurfaceTexture:
-    // Bottom-Left quad (-1, -1) berpasangan dengan UV (0, 0) yang oleh stMatrix dipetakan ke bagian bawah layar (Y = fullHeight).
-    // Top-Left quad (-1, +1) berpasangan dengan UV (0, 1) yang oleh stMatrix dipetakan ke bagian atas layar (Y = 0).
-    // Maka:
-    // Bagian atas kotak seleksi (cropY) -> vTop = 1f - (cropY / fullHeight)
-    // Bagian bawah kotak seleksi (cropY + cropH) -> vBottom = 1f - ((cropY + cropH) / fullHeight)
     private val vTop = (1f - (cropY.toFloat() / fullHeight.toFloat())).coerceIn(0f, 1f)
     private val vBottom = (1f - ((cropY + cropH).toFloat() / fullHeight.toFloat())).coerceIn(0f, 1f)
 
     private val outWidth = cropW
     private val outHeight = cropH
+
+    // Normalized filter strengths:
+    // casStrength: 0.0 .. 1.0 (di mana 90% = cas=0.9 seperti di FFmpeg)
+    // unsharpAmount: 0.0 .. 2.0 (di mana 60% = 1.2 seperti unsharp=5:5:1.2 di FFmpeg)
+    private val casStrength: Float = (casPercent.coerceIn(0, 100) / 100f)
+    private val unsharpAmount: Float = (unsharpPercent.coerceIn(0, 100) / 100f) * 2.0f
 
     private val repaintRunnable = object : Runnable {
         override fun run() {
@@ -114,7 +119,6 @@ class GlScreenCropper(
 
         EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
 
-        // Setup Shaders
         val vertexShaderCode = """
             attribute vec4 aPosition;
             attribute vec4 aTexCoord;
@@ -126,13 +130,84 @@ class GlScreenCropper(
             }
         """.trimIndent()
 
+        // Real-Time GPU Fragment Shader: AMD FidelityFX CAS (Contrast Adaptive Sharpening) + Unsharp Mask
         val fragmentShaderCode = """
             #extension GL_OES_EGL_image_external : require
-            precision mediump float;
+            precision highp float;
             varying vec2 vTexCoord;
             uniform samplerExternalOES sTexture;
+            uniform vec2 uTexelSize;
+            uniform float uCasStrength;
+            uniform float uUnsharpAmount;
+
+            float getLuma(vec3 rgb) {
+                return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+            }
+
             void main() {
-                gl_FragColor = texture2D(sTexture, vTexCoord);
+                vec3 c = texture2D(sTexture, vTexCoord).rgb;
+                if (uCasStrength <= 0.001 && uUnsharpAmount <= 0.001) {
+                    gl_FragColor = vec4(c, 1.0);
+                    return;
+                }
+
+                // 4-tetangga Cross (Atas, Bawah, Kiri, Kanan)
+                vec3 n = texture2D(sTexture, vTexCoord + vec2(0.0, -uTexelSize.y)).rgb;
+                vec3 s = texture2D(sTexture, vTexCoord + vec2(0.0,  uTexelSize.y)).rgb;
+                vec3 w = texture2D(sTexture, vTexCoord + vec2(-uTexelSize.x, 0.0)).rgb;
+                vec3 e = texture2D(sTexture, vTexCoord + vec2( uTexelSize.x, 0.0)).rgb;
+
+                // 4-tetangga Diagonal untuk akurasi kontras lokal & Gaussian kernel
+                vec3 nw = texture2D(sTexture, vTexCoord + vec2(-uTexelSize.x, -uTexelSize.y)).rgb;
+                vec3 ne = texture2D(sTexture, vTexCoord + vec2( uTexelSize.x, -uTexelSize.y)).rgb;
+                vec3 sw = texture2D(sTexture, vTexCoord + vec2(-uTexelSize.x,  uTexelSize.y)).rgb;
+                vec3 se = texture2D(sTexture, vTexCoord + vec2( uTexelSize.x,  uTexelSize.y)).rgb;
+
+                vec3 result = c;
+
+                // 1. AMD FidelityFX Contrast Adaptive Sharpening (CAS)
+                if (uCasStrength > 0.001) {
+                    float lC = getLuma(c);
+                    float lN = getLuma(n);
+                    float lS = getLuma(s);
+                    float lW = getLuma(w);
+                    float lE = getLuma(e);
+                    float lNW = getLuma(nw);
+                    float lNE = getLuma(ne);
+                    float lSW = getLuma(sw);
+                    float lSE = getLuma(se);
+
+                    // Soft min & max luma di sekitar piksel
+                    float minL = min(lC, min(min(lN, lS), min(lW, lE)));
+                    minL += min(minL, min(min(lNW, lNE), min(lSW, lSE)));
+
+                    float maxL = max(lC, max(max(lN, lS), max(lW, lE)));
+                    maxL += max(maxL, max(max(lNW, lNE), max(lSW, lSE)));
+
+                    // Hitung bobot adaptif berdasarkan kontras lokal (mencegah halo/ringing di tepi kontras tinggi)
+                    float amp = clamp(min(minL, 2.0 - maxL) / max(maxL, 0.0001), 0.0, 1.0);
+                    amp = sqrt(amp);
+
+                    // Peak weight sesuai spesifikasi CAS: mix(8.0, 5.0, casStrength)
+                    float peak = -1.0 / mix(8.0, 5.0, uCasStrength);
+                    float wght = amp * peak;
+                    float rcpWeight = 1.0 / (1.0 + 4.0 * wght);
+
+                    result = clamp((c + (n + s + w + e) * wght) * rcpWeight, 0.0, 1.0);
+                }
+
+                // 2. Unsharp Mask (Gaussian 3x3 high-frequency boost seperti FFmpeg unsharp)
+                if (uUnsharpAmount > 0.001) {
+                    vec3 blur = (
+                        result * 4.0 +
+                        (n + s + w + e) * 2.0 +
+                        (nw + ne + sw + se)
+                    ) / 16.0;
+                    vec3 detail = result - blur;
+                    result = clamp(result + detail * uUnsharpAmount, 0.0, 1.0);
+                }
+
+                gl_FragColor = vec4(result, 1.0);
             }
         """.trimIndent()
 
@@ -147,20 +222,21 @@ class GlScreenCropper(
         aPositionLoc = GLES20.glGetAttribLocation(programHandle, "aPosition")
         aTexCoordLoc = GLES20.glGetAttribLocation(programHandle, "aTexCoord")
         uSTMatrixLoc = GLES20.glGetUniformLocation(programHandle, "uSTMatrix")
+        uTexelSizeLoc = GLES20.glGetUniformLocation(programHandle, "uTexelSize")
+        uCasStrengthLoc = GLES20.glGetUniformLocation(programHandle, "uCasStrength")
+        uUnsharpAmountLoc = GLES20.glGetUniformLocation(programHandle, "uUnsharpAmount")
 
-        // Full viewport quad
         val vertices = floatArrayOf(
-            -1f, -1f, // Bottom-Left
-             1f, -1f, // Bottom-Right
-            -1f,  1f, // Top-Left
-             1f,  1f  // Top-Right
+            -1f, -1f,
+             1f, -1f,
+            -1f,  1f,
+             1f,  1f
         )
-        // Cropped UV texture coordinates
         val texCoords = floatArrayOf(
-            uLeft,  vBottom, // Bottom-Left
-            uRight, vBottom, // Bottom-Right
-            uLeft,  vTop,    // Top-Left
-            uRight, vTop     // Top-Right
+            uLeft,  vBottom,
+            uRight, vBottom,
+            uLeft,  vTop,
+            uRight, vTop
         )
 
         vertexBuffer = ByteBuffer.allocateDirect(vertices.size * 4)
@@ -173,7 +249,6 @@ class GlScreenCropper(
             .asFloatBuffer()
             .apply { put(texCoords); position(0) }
 
-        // Buat External OES Texture untuk menangkap VirtualDisplay
         val textures = IntArray(1)
         GLES20.glGenTextures(1, textures, 0)
         textureId = textures[0]
@@ -224,6 +299,13 @@ class GlScreenCropper(
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
 
         GLES20.glUniformMatrix4fv(uSTMatrixLoc, 1, false, stMatrix, 0)
+        GLES20.glUniform2f(
+            uTexelSizeLoc,
+            1.0f / fullWidth.coerceAtLeast(1).toFloat(),
+            1.0f / fullHeight.coerceAtLeast(1).toFloat()
+        )
+        GLES20.glUniform1f(uCasStrengthLoc, casStrength)
+        GLES20.glUniform1f(uUnsharpAmountLoc, unsharpAmount)
 
         GLES20.glEnableVertexAttribArray(aPositionLoc)
         GLES20.glVertexAttribPointer(aPositionLoc, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer)

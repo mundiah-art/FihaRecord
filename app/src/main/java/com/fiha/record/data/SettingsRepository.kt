@@ -40,6 +40,8 @@ class SettingsRepository(context: Context) {
         private const val KEY_VIDEO_RES = "setting_video_res"
         private const val KEY_VIDEO_MBPS = "setting_video_mbps"
         private const val KEY_VIDEO_FPS = "setting_video_fps"
+        private const val KEY_VIDEO_CAS_PCT = "setting_video_cas_pct"
+        private const val KEY_VIDEO_UNSHARP_PCT = "setting_video_unsharp_pct"
 
         private const val KEY_COUNTDOWN_SEC = "setting_countdown_sec"
         private const val KEY_COUNTDOWN_IS_CUSTOM = "setting_countdown_is_custom"
@@ -89,8 +91,8 @@ class SettingsRepository(context: Context) {
 
     var autoClipCutMode: AutoClipCutMode
         get() {
-            val raw = prefs.getString(KEY_AUTOCLIP_CUT_MODE, AutoClipCutMode.INSTANT_COPY.name)
-            return AutoClipCutMode.entries.find { it.name == raw } ?: AutoClipCutMode.INSTANT_COPY
+            val raw = prefs.getString(KEY_AUTOCLIP_CUT_MODE, AutoClipCutMode.SMART_KEYFRAME.name)
+            return AutoClipCutMode.entries.find { it.name == raw } ?: AutoClipCutMode.SMART_KEYFRAME
         }
         set(value) = prefs.edit().putString(KEY_AUTOCLIP_CUT_MODE, value.name).apply()
 
@@ -176,6 +178,15 @@ class SettingsRepository(context: Context) {
     var videoFps: Int
         get() = prefs.getInt(KEY_VIDEO_FPS, 30)
         set(value) = prefs.edit().putInt(KEY_VIDEO_FPS, value.coerceIn(15, 120)).apply()
+
+    // Filter Ketajaman GPU Real-Time (Tanpa Re-encode): CAS (0..100%) & Unsharp (0..100%)
+    var videoCasPercent: Int
+        get() = prefs.getInt(KEY_VIDEO_CAS_PCT, 0)
+        set(value) = prefs.edit().putInt(KEY_VIDEO_CAS_PCT, value.coerceIn(0, 100)).apply()
+
+    var videoUnsharpPercent: Int
+        get() = prefs.getInt(KEY_VIDEO_UNSHARP_PCT, 0)
+        set(value) = prefs.edit().putInt(KEY_VIDEO_UNSHARP_PCT, value.coerceIn(0, 100)).apply()
 
     // Countdown: 0 = Off, 3, 5, 10, atau custom
     var countdownSeconds: Int

@@ -1,0 +1,258 @@
+package com.fiha.record.service
+
+import android.app.*
+import android.content.Context
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.CamcorderProfile
+import android.media.MediaRecorder
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Environment
+import android.os.IBinder
+import android.util.DisplayMetrics
+import android.view.Gravity
+import android.view.WindowManager
+import androidx.compose.ui.platform.ComposeView
+import androidx.core.app.NotificationCompat
+import androidx.lifecycle.*
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.fiha.record.ui.AreaSelectionOverlayView
+import com.fiha.record.ui.CapturePermissionActivity
+import com.fiha.record.ui.FloatingBubbleView
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.*
+
+class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
+
+    companion object {
+        const val ACTION_SHOW_BUBBLE = "ACTION_SHOW_BUBBLE"
+        const val ACTION_START_RECORDING = "ACTION_START_RECORDING"
+        const val ACTION_STOP_RECORDING = "ACTION_STOP_RECORDING"
+        const val EXTRA_RESULT_CODE = "EXTRA_RESULT_CODE"
+        const val EXTRA_RESULT_DATA = "EXTRA_RESULT_DATA"
+        private const val CHANNEL_ID = "fiha_record_service_channel"
+        private const val NOTIFICATION_ID = 1001
+    }
+
+    private val lifecycleRegistry = LifecycleRegistry(this)
+    private val store = ViewModelStore()
+    private val savedStateRegistryController = SavedStateRegistryController.create(this)
+
+    override val lifecycle: Lifecycle get() = lifecycleRegistry
+    override val viewModelStore: ViewModelStore get() = store
+    override val savedStateRegistry: SavedStateRegistry get() = savedStateRegistryController.savedStateRegistry
+
+    private lateinit var windowManager: WindowManager
+    private var bubbleComposeView: ComposeView? = null
+    private var areaComposeView: ComposeView? = null
+    private lateinit var bubbleParams: WindowManager.LayoutParams
+
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var mediaRecorder: MediaRecorder? = null
+    private var isRecording = false
+
+    override fun onCreate() {
+        super.onCreate()
+        savedStateRegistryController.performRestore(null)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        createNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        startForeground(NOTIFICATION_ID, buildNotification("FihaRecord Aktif"))
+
+        when (intent?.action) {
+            ACTION_SHOW_BUBBLE -> showFloatingBubble()
+            ACTION_START_RECORDING -> {
+                val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+                val data = intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
+                if (resultCode == Activity.RESULT_OK && data != null) {
+                    startCapture(resultCode, data)
+                }
+            }
+            ACTION_STOP_RECORDING -> stopCapture()
+        }
+        return START_STICKY
+    }
+
+    private fun showFloatingBubble() {
+        if (bubbleComposeView != null) return
+
+        bubbleParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 50
+            y = 300
+        }
+
+        bubbleComposeView = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(this@FloatingOverlayService)
+            setViewTreeViewModelStoreOwner(this@FloatingOverlayService)
+            setViewTreeSavedStateRegistryOwner(this@FloatingOverlayService)
+            setContent {
+                FloatingBubbleView(
+                    isRecording = isRecording,
+                    onDrag = { dx, dy ->
+                        bubbleParams.x += dx.toInt()
+                        bubbleParams.y += dy.toInt()
+                        windowManager.updateViewLayout(bubbleComposeView, bubbleParams)
+                    },
+                    onStartRecording = {
+                        val permIntent = Intent(this@FloatingOverlayService, CapturePermissionActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(permIntent)
+                    },
+                    onStopRecording = { stopCapture() },
+                    onToggleAreaSelect = { showAreaSelectionOverlay() },
+                    onClose = { stopSelf() }
+                )
+            }
+        }
+
+        windowManager.addView(bubbleComposeView, bubbleParams)
+    }
+
+    private fun showAreaSelectionOverlay() {
+        if (areaComposeView != null) return
+
+        val areaParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        )
+
+        areaComposeView = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(this@FloatingOverlayService)
+            setViewTreeViewModelStoreOwner(this@FloatingOverlayService)
+            setViewTreeSavedStateRegistryOwner(this@FloatingOverlayService)
+            setContent {
+                AreaSelectionOverlayView(
+                    onDismiss = { hideAreaSelectionOverlay() },
+                    onStartRecordingArea = { x, y, w, h ->
+                        hideAreaSelectionOverlay()
+                        val permIntent = Intent(this@FloatingOverlayService, CapturePermissionActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(permIntent)
+                    }
+                )
+            }
+        }
+
+        windowManager.addView(areaComposeView, areaParams)
+    }
+
+    private fun hideAreaSelectionOverlay() {
+        areaComposeView?.let {
+            windowManager.removeView(it)
+            areaComposeView = null
+        }
+    }
+
+    private fun startCapture(resultCode: Int, data: Intent) {
+        val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        mediaProjection = projectionManager.getMediaProjection(resultCode, data)
+
+        val metrics = DisplayMetrics()
+        windowManager.defaultDisplay.getRealMetrics(metrics)
+
+        val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir
+        val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val outputFile = File(dir, "FihaRecord_$timeStamp.mp4")
+
+        mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(this)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }.apply {
+            setAudioSource(MediaRecorder.AudioSource.MIC)
+            setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            setOutputFile(outputFile.absolutePath)
+            setVideoSize(metrics.widthPixels, metrics.heightPixels)
+            setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            setVideoEncodingBitRate(8 * 1000 * 1000)
+            setVideoFrameRate(30)
+            prepare()
+        }
+
+        virtualDisplay = mediaProjection?.createVirtualDisplay(
+            "FihaRecordDisplay",
+            metrics.widthPixels, metrics.heightPixels, metrics.densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            mediaRecorder?.surface, null, null
+        )
+
+        mediaRecorder?.start()
+        isRecording = true
+    }
+
+    private fun stopCapture() {
+        if (!isRecording) return
+        try {
+            mediaRecorder?.stop()
+            mediaRecorder?.reset()
+        } catch (_: Exception) {}
+        mediaRecorder?.release()
+        mediaRecorder = null
+
+        virtualDisplay?.release()
+        virtualDisplay = null
+
+        mediaProjection?.stop()
+        mediaProjection = null
+        isRecording = false
+    }
+
+    private fun buildNotification(content: String): Notification {
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("FihaRecord")
+            .setContentText(content)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "FihaRecord Background Service",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    override fun onDestroy() {
+        stopCapture()
+        bubbleComposeView?.let { windowManager.removeView(it) }
+        hideAreaSelectionOverlay()
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+}

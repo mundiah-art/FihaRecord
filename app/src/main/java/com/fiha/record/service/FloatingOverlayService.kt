@@ -19,6 +19,7 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -32,7 +33,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.fiha.record.ui.AreaSelectionOverlayView
 import com.fiha.record.ui.BubbleEdge
 import com.fiha.record.ui.CapturePermissionActivity
-import com.fiha.record.ui.FloatingBubbleView
+import com.fiha.record.ui.FullscreenFloatingOverlay
 import java.io.File
 import java.io.FileInputStream
 import java.text.SimpleDateFormat
@@ -59,9 +60,8 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     override val savedStateRegistry: SavedStateRegistry get() = savedStateRegistryController.savedStateRegistry
 
     private lateinit var windowManager: WindowManager
-    private var bubbleComposeView: ComposeView? = null
+    private var overlayComposeView: ComposeView? = null
     private var areaComposeView: ComposeView? = null
-    private lateinit var bubbleParams: WindowManager.LayoutParams
 
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -72,9 +72,8 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     private var recordingDurationSeconds by mutableLongStateOf(0L)
     private var currentEdge by mutableStateOf(BubbleEdge.LEFT)
 
-    // Posisi fisik bulatan utama (X dari kiri layar, Y dari atas layar)
-    private var bubbleX = 10
-    private var bubbleY = 300
+    private var bubbleX by mutableFloatStateOf(10f)
+    private var bubbleY by mutableFloatStateOf(600f)
 
     private var timerHandler: Handler? = null
     private var timerRunnable: Runnable? = null
@@ -97,7 +96,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                 } else {
                     startForeground(NOTIFICATION_ID, buildNotification("FihaRecord Siap"))
                 }
-                showFloatingBubble()
+                showFullscreenOverlay()
             }
             ACTION_START_RECORDING -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
@@ -136,11 +135,11 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         return START_STICKY
     }
 
-    private fun detectEdge(x: Int, y: Int, w: Int, h: Int): BubbleEdge {
+    private fun detectEdge(x: Float, y: Float, w: Int, h: Int): BubbleEdge {
         val distLeft = x
-        val distRight = (w - x).coerceAtLeast(0)
+        val distRight = (w - x).coerceAtLeast(0f)
         val distTop = y
-        val distBottom = (h - y).coerceAtLeast(0)
+        val distBottom = (h - y).coerceAtLeast(0f)
 
         val minDist = minOf(distLeft, distRight, distTop, distBottom)
         return when (minDist) {
@@ -151,83 +150,48 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         }
     }
 
-    private fun dpToPx(dp: Float): Int {
+    private fun dpToPx(dp: Float): Float {
         val density = resources.displayMetrics.density
-        return (dp * density).toInt()
+        return dp * density
     }
 
-    // Mengatur koordinat windowManager agar bulatan utama 100% DIAM di posisi (bubbleX, bubbleY)
-    private fun applyWindowLayout(isExpanded: Boolean) {
-        val menuWidthPx = dpToPx(76f)  // Lebar menu aksi expand
-        val menuHeightPx = dpToPx(76f) // Tinggi menu aksi expand
-
-        when (currentEdge) {
-            BubbleEdge.RIGHT -> {
-                // Di sisi kanan layar: Jika expand, geser window ke kiri agar bulatan utama tetap di bubbleX!
-                bubbleParams.x = if (isExpanded) (bubbleX - menuWidthPx).coerceAtLeast(0) else bubbleX
-                bubbleParams.y = bubbleY
-            }
-            BubbleEdge.BOTTOM -> {
-                // Di sisi bawah layar: Jika expand, geser window ke atas agar bulatan utama tetap di bubbleY!
-                bubbleParams.x = bubbleX
-                bubbleParams.y = if (isExpanded) (bubbleY - menuHeightPx).coerceAtLeast(0) else bubbleY
-            }
-            else -> {
-                // Di sisi Kiri / Atas: Menu merekah ke kanan/bawah, sudut window (bubbleX, bubbleY) tidak berubah!
-                bubbleParams.x = bubbleX
-                bubbleParams.y = bubbleY
-            }
-        }
-        windowManager.updateViewLayout(bubbleComposeView, bubbleParams)
-    }
-
-    private fun showFloatingBubble() {
-        if (bubbleComposeView != null) return
+    private fun showFullscreenOverlay() {
+        if (overlayComposeView != null) return
 
         val metrics = DisplayMetrics()
         windowManager.defaultDisplay.getRealMetrics(metrics)
 
-        bubbleX = 10
-        bubbleY = metrics.heightPixels / 3
+        bubbleX = 10f
+        bubbleY = metrics.heightPixels / 3f
 
-        bubbleParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+        // FLAG_NOT_TOUCH_MODAL + FLAG_NOT_FOCUSABLE: Sentuhan di luar tombol akan lolos ke aplikasi di bawahnya!
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
-        ).apply {
-            // Selalu kunci Gravity standar TOP or START (agar sumbu X dan Y selalu positif & stabil)
-            gravity = Gravity.TOP or Gravity.START
-            x = bubbleX
-            y = bubbleY
-        }
+        )
 
-        currentEdge = detectEdge(bubbleX, bubbleY, metrics.widthPixels, metrics.heightPixels)
-
-        bubbleComposeView = ComposeView(this).apply {
+        overlayComposeView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@FloatingOverlayService)
             setViewTreeViewModelStoreOwner(this@FloatingOverlayService)
             setViewTreeSavedStateRegistryOwner(this@FloatingOverlayService)
             setContent {
-                FloatingBubbleView(
+                FullscreenFloatingOverlay(
+                    bubbleX = bubbleX,
+                    bubbleY = bubbleY,
+                    currentEdge = currentEdge,
                     isRecording = isRecording,
                     recordingDurationSeconds = recordingDurationSeconds,
-                    currentEdge = currentEdge,
                     onDrag = { dx, dy ->
                         val screenM = DisplayMetrics()
                         windowManager.defaultDisplay.getRealMetrics(screenM)
 
-                        bubbleX = (bubbleX + dx.toInt()).coerceIn(0, screenM.widthPixels - dpToPx(38f))
-                        bubbleY = (bubbleY + dy.toInt()).coerceIn(0, screenM.heightPixels - dpToPx(38f))
+                        bubbleX = (bubbleX + dx).coerceIn(0f, screenM.widthPixels.toFloat() - dpToPx(38f))
+                        bubbleY = (bubbleY + dy).coerceIn(0f, screenM.heightPixels.toFloat() - dpToPx(38f))
 
                         currentEdge = detectEdge(bubbleX, bubbleY, screenM.widthPixels, screenM.heightPixels)
-                        bubbleParams.x = bubbleX
-                        bubbleParams.y = bubbleY
-                        windowManager.updateViewLayout(bubbleComposeView, bubbleParams)
-                    },
-                    onExpandToggled = { isExpanded ->
-                        applyWindowLayout(isExpanded)
                     },
                     onStartRecording = {
                         val permIntent = Intent(this@FloatingOverlayService, CapturePermissionActivity::class.java).apply {
@@ -242,7 +206,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             }
         }
 
-        windowManager.addView(bubbleComposeView, bubbleParams)
+        windowManager.addView(overlayComposeView, params)
     }
 
     private fun showAreaSelectionOverlay() {
@@ -443,7 +407,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
     override fun onDestroy() {
         stopCapture()
-        bubbleComposeView?.let { windowManager.removeView(it) }
+        overlayComposeView?.let { windowManager.removeView(it) }
         hideAreaSelectionOverlay()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()

@@ -75,7 +75,7 @@ class AutoClipProcessor(
         private const val MAX_CLIP_SEC = 50.0
         private const val MIN_SUB_PART_SEC = 12.0
         private const val MIN_TOTAL_CLIP_SEC = 28.0
-        private const val PRICE_SAFETY_MARGIN_SEC = 0.25
+        private const val PRICE_SAFETY_MARGIN_SEC = 0.10
 
         // Kamus Kosakata Live Shopping Indonesia untuk Whisper (agar "LD", "BB", "rayon twill", "75 ribu" tidak salah dengar)
         private const val WHISPER_LIVE_FASHION_PROMPT =
@@ -85,11 +85,16 @@ class AutoClipProcessor(
             "viscose, katun, rajut, knit, blouse, kemeja, gamis, one set, dress, kulot, jumbo, all size, tujuh puluh, " +
             "delapan puluh, sembilan puluh, seratus."
 
-        // Pola kata harga/promo eksplisit (selalu diblokir di semua mode, termasuk Mode Tunggal)
+        // Pola kata harga/promo eksplisit (selalu diblokir di semua mode)
         private val EXPLICIT_PRICE_PATTERNS = listOf(
             Regex("\\b(?:harga|harganya|seharga|nominal|rupiah|rp\\.?|idr|ribu|ribuan|rb\\b|cepek|gocap|goban|seceng|tebus\\s+murah|murce|under\\s+\\d+|di\\s+bawah\\s+\\d+)\\b", RegexOption.IGNORE_CASE) to "harga/nominal",
-            Regex("\\b(?:diskon|promo|promosi|cashback|voucher|kupon|potongan\\s+harga|flash\\s+sale|sale|deal|harga\\s+normal|harga\\s+live|harga\\s+coret|turun\\s+harga)\\b", RegexOption.IGNORE_CASE) to "promo/diskon",
-            Regex("\\b(?:hemat|cuma|hanya|mulai\\s+dari|jadi|turun\\s+jadi|dapat\\s+di|kena\\s+di|bayar|cukup|gak\\s+nyampe|nggak\\s+nyampe|ga\\s+sampai)\\s+(?:\\d{2,6}|(?:dua|tiga|empat|lima|enam|tujuh|tuju|delapan|lapan|sembilan|seratus|cepek|gocap|goban)(?:\\s+(?:puluh|pulu|ratus|ribu|lima|satu|dua|tiga|empat|enam|tujuh|delapan|sembilan))*)\\b", RegexOption.IGNORE_CASE) to "penawaran harga"
+            Regex("\\b(?:diskon|promo|promosi|cashback|voucher|kupon|potongan\\s+harga|flash\\s+sale|sale|deal|harga\\s+normal|harga\\s+live|harga\\s+coret|turun\\s+harga)\\b", RegexOption.IGNORE_CASE) to "promo/diskon"
+        )
+
+        // Pola penawaran harga sebelum angka (hanya diblokir jika TIDAK menyebut ukuran/warna/pcs)
+        private val OFFER_PRICE_PATTERN = Regex(
+            "\\b(?:hemat|cuma|hanya|seharga|mulai\\s+dari|turun\\s+jadi|kena\\s+di|bayar|gak\\s+nyampe|nggak\\s+nyampe|ga\\s+sampai)\\s+(?:\\d{2,6}|(?:dua|tiga|empat|lima|enam|tujuh|tuju|delapan|lapan|sembilan|seratus|cepek|gocap|goban)(?:\\s+(?:puluh|pulu|ratus|ribu|lima|satu|dua|tiga|empat|enam|tujuh|delapan|sembilan))*)\\b",
+            RegexOption.IGNORE_CASE
         )
 
         // Pola tambahan khusus Mode Standar (lokasi pengiriman)
@@ -97,15 +102,9 @@ class AutoClipProcessor(
             Regex("\\b(?:lokasi\\s+pengiriman|pengiriman\\s+dari|dikirim\\s+dari|kirim\\s+dari|asal\\s+pengiriman|gudang\\s+di|berlokasi\\s+di)\\b", RegexOption.IGNORE_CASE) to "lokasi pengiriman"
         )
 
-        // Pola konteks ukuran fisik (BB/TB/LD/LP/PB/etalase) agar angka ukuran TIDAK salah dianggap harga
+        // Pola konteks ukuran fisik & varian (BB/TB/LD/LP/PB/etalase/warna) agar angka ukuran TIDAK salah dianggap harga
         private val SIZE_CONTEXT_REGEX = Regex(
-            "\\b(?:bb|bebe|be\\s*be|berat\\s+badan|tb|tinggi\\s+badan|ld|elde|el\\s*de|lingkar\\s+dada|lp|lingkar\\s+pinggang|lingkar\\s+paha|pb|pj|panjang|lebar|kg|kilo|cm|centi|senti|size|ukuran|etalase|nomor|no\\.?|kode|warna|motif|model|pcs|biji|pasang|detik|menit|jam)\\b",
-            RegexOption.IGNORE_CASE
-        )
-
-        // Pola angka lisan ala Host Live tanpa kata ribu/rupiah (misal "tujuh puluh", "delapan lima", "seratus dua puluh", "75", "89")
-        private val SPOKEN_OR_DIGIT_PRICE_NUM_REGEX = Regex(
-            "\\b(?:(?:(?:dua|tiga|empat|lima|enam|tujuh|tuju|delapan|lapan|sembilan)\\s+(?:puluh|pulu)(?:\\s+(?:satu|dua|tiga|empat|lima|enam|tujuh|tuju|delapan|sembilan))?)|(?:(?:lima|enam|tujuh|tuju|delapan|lapan|sembilan)\\s+(?:lima|sembilan|delapan|tujuh|tuju))|(?:seratus(?:\\s+(?:sepuluh|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|puluh|ribu))*)|(?:[3-9]\\d|1\\d{2}|2\\d{2})\\s*(?:k|rb|ribu|aja|doang|an)?)\\b",
+            "\\b(?:bb|bebe|be\\s*be|berat\\s+badan|tb|tinggi\\s+badan|ld|elde|el\\s*de|lingkar\\s+dada|lp|lingkar\\s+pinggang|lingkar\\s+paha|pb|pj|panjang|lebar|kg|kilo|cm|centi|senti|size|ukuran|etalase|nomor|no\\.?|kode|warna|motif|model|pcs|biji|pasang|detik|menit|jam|persen|%)\\b",
             RegexOption.IGNORE_CASE
         )
 
@@ -117,29 +116,17 @@ class AutoClipProcessor(
     }
 
     /**
-     * Deteksi Harga Kontekstual (Lapis 1 - Regex Cerdas):
-     * - Menangkap kata harga/promo eksplisit ("harga", "ribu", "diskon", "cuma tujuh puluh").
-     * - Menangkap angka lisan/digit tanpa kata "ribu" (misal "tujuh puluh", "delapan lima", "75")
-     *   HANYA JIKA kalimat tersebut TIDAK mengandung konteks ukuran fisik (BB/TB/LD/LP/PB/cm/kg/etalase).
+     * Deteksi Harga Kontekstual (Lapis 1 - Regex Presisi, Tidak Over-Strict):
+     * - Hanya memblokir kata harga/promo yang jelas-jelas eksplisit.
+     * - Untuk angka lisan tanpa kata "ribu"/"rupiah" (misal "tujuh puluh" saja), diserahkan ke Qwen AI
+     *   agar bisa membaca konteks kalimat sebelum & sesudahnya (supaya BB 70 / LD 110 tidak ikut terblokir).
      */
     private fun hasPriceOrPromoWords(text: String): String? {
         for ((regex, label) in EXPLICIT_PRICE_PATTERNS) {
             if (regex.containsMatchIn(text)) return label
         }
-        // Jika tidak ada kata ukuran (BB/LD/cm/kg/etalase), cek angka lisan/digit mencurigakan yang sering dipakai sebut harga
-        if (!SIZE_CONTEXT_REGEX.containsMatchIn(text)) {
-            val match = SPOKEN_OR_DIGIT_PRICE_NUM_REGEX.find(text)
-            if (match != null) {
-                val lower = text.lowercase()
-                val hasTransactionHint = listOf(
-                    "aja", "doang", "kak", "bunda", "say", "checkout", "cek out", "co ",
-                    "keranjang", "ambil", "beli", "murah", "dikasih", "kasih", "dapet", "dapat",
-                    "normal", "aslinya", "tadinya", "sekarang", "hari ini", "live"
-                ).any { it in lower }
-                if (hasTransactionHint) {
-                    return "indikasi harga lisan (${match.value})"
-                }
-            }
+        if (!SIZE_CONTEXT_REGEX.containsMatchIn(text) && OFFER_PRICE_PATTERN.containsMatchIn(text)) {
+            return "penawaran harga"
         }
         return null
     }
@@ -545,12 +532,12 @@ class AutoClipProcessor(
         }
 
         val priceShieldRules = buildString {
-            append("TUGAS DETEKSI HARGA KONTEKSTUAL (WAJIB):\n")
-            append("- Hasil transkrip Whisper mungkin mengandung salah ketik (typo), misal 'be be' = BB, 'el de' = LD, 'tuju pulu' = 70, 'cepek' = 100rb, 'gocap' = 50rb.\n")
-            append("- Perbaiki pemahaman maknanya, lalu periksa SETIAP segmen yang menyebut angka (digit maupun kata lisan tanpa 'ribu'/'rupiah'):\n")
-            append("  * AMAN: Jika angka merujuk ke BB (berat badan), TB (tinggi badan), LD (lingkar dada), LP, PB, cm, kg, ukuran/size, atau nomor etalase (misal 'BB 70', 'tujuh puluh kilo', 'LD seratus sepuluh', 'etalase nomor dua').\n")
-            append("  * BAHAYA HARGA: Jika angka merujuk ke HARGA, nominal uang, diskon, promo, cashback, voucher, tebus murah, atau penawaran biaya (meski TANPA kata 'ribu'/'rupiah', misal 'cuma tujuh puluh aja', 'dari sembilan puluh jadi enam lima', 'delapan lima udah dapet').\n")
-            append("- Masukkan semua ID segmen BAHAYA HARGA dan segmen bertanda [TERLARANG] ke array JSON \"price_segment_ids\":[...], dan JANGAN PERNAH memasukkan ID tersebut ke dalam \"clips\"!\n\n")
+            append("TUGAS DETEKSI HARGA KONTEKSTUAL (PRESISI, JANGAN TERLALU KETAT):\n")
+            append("- Hasil transkrip Whisper mungkin mengandung typo ('be be' = BB, 'el de' = LD, 'tuju pulu' = 70).\n")
+            append("- Periksa konteks kalimat DENGAN MELIHAT SEGMEN SEBELUM & SESUDAHNYA:\n")
+            append("  * AMAN (JANGAN DIBLOKIR): Angka yang merujuk ke BB (berat badan), TB, LD (lingkar dada), LP, PB, cm, kg, ukuran/size, jumlah warna/motif, persentase bahan (misal 100% katun), atau nomor etalase — termasuk jika kata 'BB'/'LD' ada di segmen sebelumnya lalu angka 'tujuh puluh' ada di segmen berikutnya.\n")
+            append("  * BAHAYA HARGA (MASUKKAN KE price_segment_ids): HANYA segmen yang BENAR-BENAR JELAS menyebut harga uang, nominal rupiah, diskon, promo, voucher, atau harga lisan tanpa 'ribu' (seperti 'cuma tujuh puluh aja', 'dari sembilan puluh jadi enam lima'). Jika ragu, anggap AMAN.\n")
+            append("- Masukkan HANYA ID segmen yang pasti BAHAYA HARGA / [TERLARANG] ke \"price_segment_ids\":[...], dan jangan pilih ID tersebut ke dalam \"clips\".\n\n")
         }
 
         val prompt = if (isSingleSuperHook) {

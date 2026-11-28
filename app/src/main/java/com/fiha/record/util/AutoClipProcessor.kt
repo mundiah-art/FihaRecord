@@ -46,6 +46,17 @@ class AutoClipProcessor(
         val text: String
     )
 
+    data class TranscriptWord(
+        val word: String,
+        val start: Double,
+        val end: Double
+    )
+
+    data class WhisperTranscript(
+        val segments: List<TranscriptSegment>,
+        val words: List<TranscriptWord>
+    )
+
     data class TimeRange(
         val start: Double,
         val end: Double
@@ -181,15 +192,17 @@ class AutoClipProcessor(
             val audioKb = audioFile.length() / 1024
             listener.onLog("[1/5] Ekstrak Audio   [██████████] 100% OK (${audioKb} KB)")
 
-            // STEP 2: Groq Whisper Large V3 Turbo
+            // STEP 2: Groq Whisper Large V3 Turbo (dengan segment + word-level timestamps)
             listener.onStepProgress(2, 5, "2/5 Whisper", "Transkripsi Groq Whisper Turbo...")
             listener.onLog("")
-            listener.onLog("[2/5] Groq Whisper    [███░░░░░░░] Mengunggah & transkripsi (whisper-large-v3-turbo)...")
-            val segments = transcribeWithGroqWhisper(apiKeys, audioFile, listener)
-            listener.onLog("[2/5] Groq Whisper    [██████████] 100% OK (${segments.size} segmen kalimat)")
+            listener.onLog("[2/5] Groq Whisper    [███░░░░░░░] Mengunggah & transkripsi (segment + word timestamps)...")
+            val whisperResult = transcribeWithGroqWhisper(apiKeys, audioFile, listener)
+            val segments = whisperResult.segments
+            val words = whisperResult.words
+            listener.onLog("[2/5] Groq Whisper    [██████████] 100% OK (${segments.size} segmen, ${words.size} kata)")
             for (seg in segments.take(6)) {
                 val bad = hasForbiddenWords(seg.text, includeStandardExtras = !isSingleSuperHook)
-                val tag = if (bad != null) " [TERLARANG:$bad]" else ""
+                val tag = if (bad != null) " [ADA ANGKA HARGA]" else ""
                 listener.onLog(String.format(Locale.US, "   #%02d [%.1f-%.1fs]%s %s", seg.id, seg.start, seg.end, tag, seg.text))
             }
             if (segments.size > 6) {
@@ -200,7 +213,7 @@ class AutoClipProcessor(
             listener.onStepProgress(3, 5, "3/5 Qwen AI", "Memilih hook & menulis caption...")
             listener.onLog("")
             listener.onLog("[3/5] Groq Qwen AI    [████░░░░░░] Merancang hook & caption (${settingsRepo.autoClipQwenModel})...")
-            val clips = selectClipsWithGroqQwen(apiKeys, segments, totalDur, isSingleSuperHook, listener)
+            val clips = selectClipsWithGroqQwen(apiKeys, segments, words, totalDur, isSingleSuperHook, listener)
             listener.onLog("[3/5] Groq Qwen AI    [██████████] 100% OK (${clips.size} klip terpilih)")
             for ((idx, c) in clips.withIndex()) {
                 val cutsInfo = c.ranges.joinToString(" + ") {
@@ -411,7 +424,7 @@ class AutoClipProcessor(
         apiKeys: List<String>,
         audioFile: File,
         listener: ProgressListener
-    ): List<TranscriptSegment> {
+    ): WhisperTranscript {
         val audioBytes = audioFile.readBytes()
         val boundary = "FihaGroqBoundary${System.currentTimeMillis()}"
 
@@ -446,6 +459,7 @@ class AutoClipProcessor(
                 writeField("prompt", WHISPER_LIVE_FASHION_PROMPT)
                 writeField("response_format", "verbose_json")
                 writeField("timestamp_granularities[]", "segment")
+                writeField("timestamp_granularities[]", "word")
 
                 out.writeBytes("--$boundary\r\n")
                 out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"audio.m4a\"\r\n")
@@ -484,6 +498,18 @@ class AutoClipProcessor(
             }
         }
 
+        val rawWords = responseJson.optJSONArray("words") ?: JSONArray()
+        val words = mutableListOf<TranscriptWord>()
+        for (i in 0 until rawWords.length()) {
+            val wObj = rawWords.optJSONObject(i) ?: continue
+            val wTxt = wObj.optString("word", "").trim()
+            val wSt = wObj.optDouble("start", 0.0)
+            val wEn = wObj.optDouble("end", 0.0)
+            if (wTxt.isNotEmpty() && wEn >= wSt) {
+                words.add(TranscriptWord(wTxt, wSt, wEn.coerceAtLeast(wSt + 0.05)))
+            }
+        }
+
         // Jika video pendek namun Whisper hanya mengembalikan root text tanpa array segments
         if (segments.isEmpty()) {
             val fullText = responseJson.optString("text", "").trim()
@@ -494,12 +520,13 @@ class AutoClipProcessor(
         }
 
         require(segments.isNotEmpty()) { "Whisper tidak menemukan ucapan suara di dalam audio rekaman." }
-        return segments
+        return WhisperTranscript(segments, words)
     }
 
     private fun selectClipsWithGroqQwen(
         apiKeys: List<String>,
         segments: List<TranscriptSegment>,
+        words: List<TranscriptWord>,
         videoDur: Double,
         isSingleSuperHook: Boolean,
         listener: ProgressListener
@@ -514,15 +541,16 @@ class AutoClipProcessor(
 
         val transcriptTxt = segments.joinToString("\n") { s ->
             val bad = hasForbiddenWords(s.text, includeStandardExtras = !isSingleSuperHook)
-            val tag = if (bad != null) " [TERLARANG:$bad]" else ""
+            val tag = if (bad != null) " [ADA ANGKA HARGA]" else ""
             String.format(Locale.US, "[%d] [%.2f-%.2f]%s %s", s.id, s.start, s.end, tag, s.text)
         }
 
         val priceShieldRules = buildString {
-            append("FILTER ANGKA HARGA (LONGGAR — HANYA ANGKA HARGA UANG SAJA):\n")
-            append("- HANYA tandai segmen ke \"price_segment_ids\" jika host BENAR-BENAR menyebut ANGKA NOMINAL HARGA UANG (seperti '75 ribu', 'Rp 80.000', 'cuma tujuh puluh aja', 'gocap', 'cepek').\n")
-            append("- JANGAN memblokir kata 'promo', 'diskon', 'voucher', 'murah', atau angka ukuran (BB/TB/LD/cm/kg/warna/etalase). Itu semua AMAN.\n")
-            append("- Jangan terlalu ketat: jika ragu apakah itu angka harga atau bukan, anggap AMAN.\n\n")
+            append("FILTER KATA ANGKA HARGA (HANYA POTONG KATA HARGA SAJA, BUKAN SELURUH SEGMEN):\n")
+            append("- Jika host menyebut ANGKA HARGA UANG (misal '75 ribu', 'Rp 80.000', 'tujuh puluh lima ribu', 'cuma tujuh puluh aja', 'gocap', 'cepek'), JANGAN buang seluruh kalimatnya!\n")
+            append("- Cukup tuliskan frasa kata harganya persis seperti di transkrip ke array JSON \"price_phrases\":[...] (contoh: [\"tujuh puluh lima ribu\", \"Rp 80.000\"]).\n")
+            append("- Sistem akan memotong HANYA detik saat kata harga itu diucapkan, sehingga sisa kalimat di segmen tersebut tetap utuh!\n")
+            append("- JANGAN masukkan kata 'promo', 'diskon', 'voucher', 'murah', atau angka ukuran (BB/TB/LD/cm/kg/warna/etalase). Jika ragu, anggap AMAN.\n\n")
         }
 
         val prompt = if (isSingleSuperHook) {
@@ -565,7 +593,7 @@ class AutoClipProcessor(
         }
 
         var rawClipsJson = JSONArray()
-        val aiPriceIds = mutableSetOf<Int>()
+        val aiPricePhrases = mutableListOf<String>()
         for (candidateModel in fallbackModels) {
             try {
                 val reqJson = JSONObject().apply {
@@ -622,16 +650,16 @@ class AutoClipProcessor(
                 }
 
                 val clipsArr = parsedObj.optJSONArray("clips") ?: JSONArray()
-                val priceArr = parsedObj.optJSONArray("price_segment_ids")
-                if (priceArr != null) {
-                    for (i in 0 until priceArr.length()) {
-                        val id = priceArr.optInt(i, -1)
-                        if (id > 0) aiPriceIds.add(id)
+                val phrasesArr = parsedObj.optJSONArray("price_phrases")
+                if (phrasesArr != null) {
+                    for (i in 0 until phrasesArr.length()) {
+                        val ph = phrasesArr.optString(i, "").trim()
+                        if (ph.isNotEmpty()) aiPricePhrases.add(ph)
                     }
                 }
                 rawClipsJson = clipsArr
                 if (rawClipsJson.length() > 0) {
-                    listener.onLog("  -> Model LLM aktif: $candidateModel (${rawClipsJson.length()} kandidat hook, ${aiPriceIds.size} segmen harga ditandai)")
+                    listener.onLog("  -> Model LLM aktif: $candidateModel (${rawClipsJson.length()} kandidat hook, ${aiPricePhrases.size} frasa harga)")
                     break
                 }
             } catch (e: Exception) {
@@ -639,22 +667,134 @@ class AutoClipProcessor(
             }
         }
 
-        // Gabungkan deteksi Lapis 1 (Regex Konteks) + Lapis 2 (Qwen Semantic Price Audit)
-        val blockedSegmentIds = mutableSetOf<Int>()
-        blockedSegmentIds.addAll(aiPriceIds)
-        for (seg in segments) {
-            if (hasForbiddenWords(seg.text, includeStandardExtras = !isSingleSuperHook) != null) {
-                blockedSegmentIds.add(seg.id)
+        // Cari timestamp EXACT per-kata hanya untuk kata-kata penyebutan angka harga (bukan membuang 1 segmen penuh!)
+        val priceWordSpans = findPriceWordSpans(segments, words, aiPricePhrases)
+        if (priceWordSpans.isNotEmpty()) {
+            val spansInfo = priceWordSpans.joinToString(", ") {
+                String.format(Locale.US, "%.2f-%.2fs", it.start, it.end)
             }
-        }
-        if (blockedSegmentIds.isNotEmpty()) {
-            listener.onLog("  [PRICE SHIELD] Memblokir ${blockedSegmentIds.size} segmen harga/terlarang (ID: ${blockedSegmentIds.sorted().joinToString(",")}) + margin ${PRICE_SAFETY_MARGIN_SEC}s")
+            listener.onLog("  [WORD PRICE CUT] Memotong hanya kata harga di: $spansInfo")
         }
 
-        if (isSingleSuperHook) {
-            return buildSingleSuperHookClip(segments, rawClipsJson, blockedSegmentIds, listener)
+        val rawClipsOut = if (isSingleSuperHook) {
+            buildSingleSuperHookClip(segments, rawClipsJson, emptySet(), listener)
+        } else {
+            buildValidatedClipsFromSegments(segments, rawClipsJson, emptySet(), listener)
         }
-        return buildValidatedClipsFromSegments(segments, rawClipsJson, blockedSegmentIds, listener)
+
+        if (priceWordSpans.isEmpty()) return rawClipsOut
+        return rawClipsOut.map { clip ->
+            val excisedRanges = subtractPriceSpansFromRanges(clip.ranges, priceWordSpans)
+            val newDur = excisedRanges.sumOf { (it.end - it.start).coerceAtLeast(0.0) }
+            clip.copy(
+                ranges = excisedRanges,
+                duration = (newDur * 100.0).roundToInt() / 100.0
+            )
+        }
+    }
+
+    /**
+     * Mencari rentang waktu [start, end] HANYA pada kata-kata angka harga (Word-Level Timestamps)
+     * sehingga sisa kalimat di segmen yang sama 100% dipertahankan.
+     */
+    private fun findPriceWordSpans(
+        segments: List<TranscriptSegment>,
+        words: List<TranscriptWord>,
+        aiPricePhrases: List<String>
+    ): List<TimeRange> {
+        if (words.isEmpty()) return emptyList()
+
+        fun normWord(w: String): String = w.lowercase().replace(Regex("[^a-z0-9]"), "")
+        val spans = mutableListOf<TimeRange>()
+
+        // 1. Cocokkan frasa harga dari Qwen terhadap array words Whisper
+        for (phrase in aiPricePhrases) {
+            val phraseTokens = phrase.split(Regex("\\s+")).map(::normWord).filter { it.isNotEmpty() }
+            if (phraseTokens.isEmpty()) continue
+
+            for (i in 0..(words.size - phraseTokens.size)) {
+                var matched = true
+                for (j in phraseTokens.indices) {
+                    if (normWord(words[i + j].word) != phraseTokens[j]) {
+                        matched = false
+                        break
+                    }
+                }
+                if (matched) {
+                    val st = words[i].start
+                    val en = words[i + phraseTokens.size - 1].end
+                    if (en > st) spans.add(TimeRange(st, en))
+                }
+            }
+        }
+
+        // 2. Cocokkan juga pola Regex angka harga eksplisit pada tiap segmen -> petakan ke kata yang cocok saja
+        for (seg in segments) {
+            val regexHit = hasPriceOrPromoWords(seg.text)
+            if (regexHit != null) {
+                val segWords = words.filter { it.start >= seg.start - 0.15 && it.end <= seg.end + 0.15 }
+                for (m in PRICE_NUMBER_PATTERNS.flatMap { it.first.findAll(seg.text).toList() }) {
+                    val mTokens = m.value.split(Regex("\\s+")).map(::normWord).filter { it.isNotEmpty() }
+                    if (mTokens.isEmpty()) continue
+                    for (i in 0..(segWords.size - mTokens.size)) {
+                        var matched = true
+                        for (j in mTokens.indices) {
+                            if (normWord(segWords[i + j].word) != mTokens[j]) {
+                                matched = false
+                                break
+                            }
+                        }
+                        if (matched) {
+                            val st = segWords[i].start
+                            val en = segWords[i + mTokens.size - 1].end
+                            if (en > st) spans.add(TimeRange(st, en))
+                        }
+                    }
+                }
+            }
+        }
+
+        if (spans.isEmpty()) return emptyList()
+        // Gabungkan span yang berdekatan/tumpang tindih
+        val sorted = spans.sortedBy { it.start }
+        val merged = mutableListOf<TimeRange>()
+        for (sp in sorted) {
+            if (merged.isNotEmpty() && sp.start <= merged.last().end + 0.15) {
+                val prev = merged.removeAt(merged.lastIndex)
+                merged.add(TimeRange(prev.start, maxOf(prev.end, sp.end)))
+            } else {
+                merged.add(sp)
+            }
+        }
+        return merged
+    }
+
+    /**
+     * Memotong hanya bagian [priceSpan.start .. priceSpan.end] dari dalam range video,
+     * menjaga bagian sebelum dan sesudah kata harga tetap utuh.
+     */
+    private fun subtractPriceSpansFromRanges(
+        ranges: List<TimeRange>,
+        priceSpans: List<TimeRange>
+    ): List<TimeRange> {
+        var current = ranges
+        for (cut in priceSpans) {
+            val nextList = mutableListOf<TimeRange>()
+            for (r in current) {
+                if (cut.end <= r.start || cut.start >= r.end) {
+                    nextList.add(r)
+                } else {
+                    if (cut.start - r.start >= 0.4) {
+                        nextList.add(TimeRange(r.start, cut.start))
+                    }
+                    if (r.end - cut.end >= 0.4) {
+                        nextList.add(TimeRange(cut.end, r.end))
+                    }
+                }
+            }
+            current = nextList
+        }
+        return if (current.isNotEmpty()) current else ranges
     }
 
     /**
@@ -1070,43 +1210,42 @@ class AutoClipProcessor(
                 val targetStartUs = (range.start * 1_000_000.0).toLong().coerceAtLeast(0L)
                 val targetEndUs = (range.end * 1_000_000.0).toLong().coerceAtLeast(targetStartUs + 500_000L)
 
+                // Cari keyframe video terdekat sebelum targetStartUs
                 for (i in 0 until extractor.trackCount) extractor.unselectTrack(i)
                 extractor.selectTrack(videoTrack)
                 extractor.seekTo(targetStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 val kfStartUs = extractor.sampleTime.coerceAtLeast(0L)
 
+                // Pilih VIDEO dan AUDIO sekaligus agar MediaExtractor membaca & MediaMuxer menulis
+                // secara INTERLEAVED (berurutan kronologis video+audio) sehingga video TIDAK PERNAH ngelag saat buffering!
+                if (audioTrack >= 0 && muxAudioTrack >= 0) {
+                    extractor.selectTrack(audioTrack)
+                }
+                extractor.seekTo(kfStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+
                 var maxVideoPtsInPart = kfStartUs
                 while (true) {
+                    val trackIdx = extractor.sampleTrackIndex
+                    if (trackIdx < 0) break
                     val sampleTime = extractor.sampleTime
                     if (sampleTime < 0L || sampleTime > targetEndUs) break
+
                     val size = extractor.readSampleData(buf, 0)
                     if (size < 0) break
 
-                    var outPts = timelineOffsetUs + (sampleTime - kfStartUs).coerceAtLeast(0L)
-                    if (outPts <= lastWrittenVideoPts) outPts = lastWrittenVideoPts + 1L
-                    lastWrittenVideoPts = outPts
-                    if (sampleTime > maxVideoPtsInPart) maxVideoPtsInPart = sampleTime
+                    if (sampleTime >= kfStartUs) {
+                        if (trackIdx == videoTrack) {
+                            var outPts = timelineOffsetUs + (sampleTime - kfStartUs).coerceAtLeast(0L)
+                            if (outPts <= lastWrittenVideoPts) outPts = lastWrittenVideoPts + 1L
+                            lastWrittenVideoPts = outPts
+                            if (sampleTime > maxVideoPtsInPart) maxVideoPtsInPart = sampleTime
 
-                    info.offset = 0
-                    info.size = size
-                    info.presentationTimeUs = outPts
-                    info.flags = extractor.sampleFlags
-                    muxer.writeSampleData(muxVideoTrack, buf, info)
-                    extractor.advance()
-                }
-
-                if (audioTrack >= 0 && muxAudioTrack >= 0) {
-                    for (i in 0 until extractor.trackCount) extractor.unselectTrack(i)
-                    extractor.selectTrack(audioTrack)
-                    extractor.seekTo(kfStartUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-
-                    while (true) {
-                        val sampleTime = extractor.sampleTime
-                        if (sampleTime < 0L || sampleTime > targetEndUs) break
-                        val size = extractor.readSampleData(buf, 0)
-                        if (size < 0) break
-
-                        if (sampleTime >= kfStartUs) {
+                            info.offset = 0
+                            info.size = size
+                            info.presentationTimeUs = outPts
+                            info.flags = extractor.sampleFlags
+                            muxer.writeSampleData(muxVideoTrack, buf, info)
+                        } else if (trackIdx == audioTrack && muxAudioTrack >= 0) {
                             var outPts = timelineOffsetUs + (sampleTime - kfStartUs).coerceAtLeast(0L)
                             if (outPts <= lastWrittenAudioPts) outPts = lastWrittenAudioPts + 1L
                             lastWrittenAudioPts = outPts
@@ -1117,8 +1256,8 @@ class AutoClipProcessor(
                             info.flags = extractor.sampleFlags
                             muxer.writeSampleData(muxAudioTrack, buf, info)
                         }
-                        extractor.advance()
                     }
+                    extractor.advance()
                 }
 
                 val partDurationUs = (maxVideoPtsInPart - kfStartUs).coerceAtLeast(33_333L)

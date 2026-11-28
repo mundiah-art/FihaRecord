@@ -83,16 +83,12 @@ class GlScreenCropper(
     private val contrastStrength: Float = (contrastPercent.coerceIn(0, 100) / 100f) * 0.28f
     private val denoiseStrength: Float = (denoisePercent.coerceIn(0, 100) / 100f)
 
-    private var startupRepaintCount = 0
     private val repaintRunnable = object : Runnable {
         override fun run() {
-            // Hanya bantu repaint di ~1 detik pertama (maks 25 frame) agar detik ke-0 tidak lag
-            // Setelah 1 detik, hentikan repainter supaya tidak memompa frame duplikat yang membuat ukuran file membengkak!
-            if (startupRepaintCount < 25) {
-                startupRepaintCount++
-                drawLastFrame()
-                glHandler?.postDelayed(this, 36L)
-            }
+            // Hanya bantu repaint apabila layar sedang benar-benar diam lebih dari 80ms (~12 fps floor)
+            // Sehingga detik awal tidak pernah lag/beku, dan saat layar bergerak normal (30-60fps) sama sekali tidak menambah frame ekstra!
+            drawLastFrame()
+            glHandler?.postDelayed(this, 80L)
         }
     }
     private var hasFirstTextureFrame = false
@@ -350,9 +346,7 @@ class GlScreenCropper(
             renderQuadAndSwap(System.nanoTime())
 
             glHandler?.removeCallbacks(repaintRunnable)
-            if (startupRepaintCount < 25) {
-                glHandler?.postDelayed(repaintRunnable, 40L)
-            }
+            glHandler?.postDelayed(repaintRunnable, 80L)
         } catch (_: Exception) {}
     }
 

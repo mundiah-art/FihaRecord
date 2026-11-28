@@ -63,7 +63,7 @@ class MediaCodecAvRecorder(
     fun prepare() {
         muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
 
-        // 1. Setup Video Encoder (H.264 / AVC) dengan High Profile + CABAC + VBR agar ukuran file hemat ~60% namun tetap tajam HD
+        // 1. Setup Video Encoder (H.264 / AVC) dengan High Profile + CABAC + VBR (TANPA B-Frames agar urutan PTS 100% monotonik & tidak lag/fast-forward!)
         val vCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         val highProfileFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, videoWidth, videoHeight).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -74,7 +74,7 @@ class MediaCodecAvRecorder(
             setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
             setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel41)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 1)
+                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             }
         }
 

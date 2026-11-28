@@ -30,6 +30,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.fiha.record.ui.AreaSelectionOverlayView
+import com.fiha.record.ui.BubbleEdge
 import com.fiha.record.ui.CapturePermissionActivity
 import com.fiha.record.ui.FloatingBubbleView
 import java.io.File
@@ -69,6 +70,8 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
 
     private var isRecording by mutableStateOf(false)
     private var recordingDurationSeconds by mutableLongStateOf(0L)
+    private var currentEdge by mutableStateOf(BubbleEdge.LEFT)
+
     private var timerHandler: Handler? = null
     private var timerRunnable: Runnable? = null
 
@@ -129,8 +132,26 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         return START_STICKY
     }
 
+    private fun detectEdge(x: Int, y: Int, screenWidth: Int, screenHeight: Int): BubbleEdge {
+        val distLeft = x
+        val distRight = (screenWidth - x).coerceAtLeast(0)
+        val distTop = y
+        val distBottom = (screenHeight - y).coerceAtLeast(0)
+
+        val minDist = minOf(distLeft, distRight, distTop, distBottom)
+        return when (minDist) {
+            distTop -> BubbleEdge.TOP
+            distBottom -> BubbleEdge.BOTTOM
+            distRight -> BubbleEdge.RIGHT
+            else -> BubbleEdge.LEFT
+        }
+    }
+
     private fun showFloatingBubble() {
         if (bubbleComposeView != null) return
+
+        val metrics = DisplayMetrics()
+        windowManager.defaultDisplay.getRealMetrics(metrics)
 
         bubbleParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -140,9 +161,11 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 20
-            y = 350
+            x = 10
+            y = metrics.heightPixels / 3
         }
+
+        currentEdge = detectEdge(bubbleParams.x, bubbleParams.y, metrics.widthPixels, metrics.heightPixels)
 
         bubbleComposeView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@FloatingOverlayService)
@@ -152,9 +175,15 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
                 FloatingBubbleView(
                     isRecording = isRecording,
                     recordingDurationSeconds = recordingDurationSeconds,
+                    currentEdge = currentEdge,
                     onDrag = { dx, dy ->
-                        bubbleParams.x += dx.toInt()
-                        bubbleParams.y += dy.toInt()
+                        val screenM = DisplayMetrics()
+                        windowManager.defaultDisplay.getRealMetrics(screenM)
+
+                        bubbleParams.x = (bubbleParams.x + dx.toInt()).coerceIn(0, screenM.widthPixels - 40)
+                        bubbleParams.y = (bubbleParams.y + dy.toInt()).coerceIn(0, screenM.heightPixels - 40)
+
+                        currentEdge = detectEdge(bubbleParams.x, bubbleParams.y, screenM.widthPixels, screenM.heightPixels)
                         windowManager.updateViewLayout(bubbleComposeView, bubbleParams)
                     },
                     onStartRecording = {
@@ -303,7 +332,6 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         mediaProjection = null
         isRecording = false
 
-        // Simpan file ke MediaStore (Galeri Publik HP)
         val fileToSave = currentOutputFile
         if (fileToSave != null && fileToSave.exists() && fileToSave.length() > 0) {
             saveVideoToPublicGallery(fileToSave)

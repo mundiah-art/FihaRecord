@@ -34,6 +34,7 @@ fun FloatingBubbleView(
     recordingDurationSeconds: Long,
     currentEdge: BubbleEdge,
     onDrag: (Float, Float) -> Unit,
+    onExpandToggled: (isExpanded: Boolean) -> Unit,
     onStartRecording: () -> Unit,
     onStopRecording: () -> Unit,
     onToggleAreaSelect: () -> Unit,
@@ -49,7 +50,6 @@ fun FloatingBubbleView(
 
     val isHorizontal = currentEdge == BubbleEdge.TOP || currentEdge == BubbleEdge.BOTTOM
 
-    // Tombol Bulatan Utama: Menggunakan pointerInput dengan onDrag + onTap (Klik terjamin 100% responsif!)
     val bubbleMain = @Composable {
         if (isRecording) {
             Surface(
@@ -91,13 +91,12 @@ fun FloatingBubbleView(
                             onDrag = { change, dragAmount ->
                                 change.consume()
                                 onDrag(dragAmount.x, dragAmount.y)
-                            },
-                            onDragEnd = {},
-                            onDragCancel = {}
+                            }
                         )
                     }
                     .clickable {
                         isExpanded = !isExpanded
+                        onExpandToggled(isExpanded)
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -128,6 +127,7 @@ fun FloatingBubbleView(
                     SmallFloatingActionButton(
                         onClick = {
                             isExpanded = false
+                            onExpandToggled(false)
                             onToggleAreaSelect()
                         },
                         containerColor = Color(0xFF6750A4),
@@ -140,6 +140,7 @@ fun FloatingBubbleView(
                     SmallFloatingActionButton(
                         onClick = {
                             isExpanded = false
+                            onExpandToggled(false)
                             onClose()
                         },
                         containerColor = Color(0xFFB3261E),
@@ -160,6 +161,7 @@ fun FloatingBubbleView(
                     SmallFloatingActionButton(
                         onClick = {
                             isExpanded = false
+                            onExpandToggled(false)
                             onToggleAreaSelect()
                         },
                         containerColor = Color(0xFF6750A4),
@@ -172,6 +174,7 @@ fun FloatingBubbleView(
                     SmallFloatingActionButton(
                         onClick = {
                             isExpanded = false
+                            onExpandToggled(false)
                             onClose()
                         },
                         containerColor = Color(0xFFB3261E),

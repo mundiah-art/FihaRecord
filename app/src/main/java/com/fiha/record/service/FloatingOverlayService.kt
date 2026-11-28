@@ -10,12 +10,15 @@ import android.hardware.display.VirtualDisplay
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
-import android.os.Build
-import android.os.Environment
-import android.os.IBinder
+import android.os.*
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.WindowManager
+import android.widget.Toast
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.*
@@ -58,7 +61,12 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var mediaRecorder: MediaRecorder? = null
-    private var isRecording = false
+    
+    // State reaktif Compose untuk durasi timer
+    private var isRecording by mutableStateOf(false)
+    private var recordingDurationSeconds by mutableLongStateOf(0L)
+    private var timerHandler: Handler? = null
+    private var timerRunnable: Runnable? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -113,8 +121,8 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 50
-            y = 300
+            x = 30
+            y = 350
         }
 
         bubbleComposeView = ComposeView(this).apply {
@@ -124,6 +132,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
             setContent {
                 FloatingBubbleView(
                     isRecording = isRecording,
+                    recordingDurationSeconds = recordingDurationSeconds,
                     onDrag = { dx, dy ->
                         bubbleParams.x += dx.toInt()
                         bubbleParams.y += dy.toInt()
@@ -185,47 +194,85 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
     }
 
     private fun startCapture(resultCode: Int, data: Intent) {
-        val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        mediaProjection = projectionManager.getMediaProjection(resultCode, data)
+        try {
+            val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            mediaProjection = projectionManager.getMediaProjection(resultCode, data)
 
-        val metrics = DisplayMetrics()
-        windowManager.defaultDisplay.getRealMetrics(metrics)
+            val metrics = DisplayMetrics()
+            windowManager.defaultDisplay.getRealMetrics(metrics)
 
-        val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir
-        val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-        val outputFile = File(dir, "FihaRecord_$timeStamp.mp4")
+            // Pastikan resolusi genap (h264 requirement)
+            val captureWidth = if (metrics.widthPixels % 2 != 0) metrics.widthPixels - 1 else metrics.widthPixels
+            val captureHeight = if (metrics.heightPixels % 2 != 0) metrics.heightPixels - 1 else metrics.heightPixels
 
-        mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MediaRecorder(this)
-        } else {
-            @Suppress("DEPRECATION")
-            MediaRecorder()
-        }.apply {
-            setAudioSource(MediaRecorder.AudioSource.MIC)
-            setVideoSource(MediaRecorder.VideoSource.SURFACE)
-            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            setOutputFile(outputFile.absolutePath)
-            setVideoSize(metrics.widthPixels, metrics.heightPixels)
-            setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            setVideoEncodingBitRate(8 * 1000 * 1000)
-            setVideoFrameRate(30)
-            prepare()
+            val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir
+            val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+            val outputFile = File(dir, "FihaRecord_$timeStamp.mp4")
+
+            mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(this)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }.apply {
+                // Di Android 14, audio opsional; tangani bila izin audio belum diaktifkan
+                try {
+                    setAudioSource(MediaRecorder.AudioSource.MIC)
+                } catch (_: Exception) {}
+                setVideoSource(MediaRecorder.VideoSource.SURFACE)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setOutputFile(outputFile.absolutePath)
+                setVideoSize(captureWidth, captureHeight)
+                setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+                try {
+                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                } catch (_: Exception) {}
+                setVideoEncodingBitRate(6 * 1000 * 1000)
+                setVideoFrameRate(30)
+                prepare()
+            }
+
+            virtualDisplay = mediaProjection?.createVirtualDisplay(
+                "FihaRecordDisplay",
+                captureWidth, captureHeight, metrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                mediaRecorder?.surface, null, null
+            )
+
+            mediaRecorder?.start()
+            isRecording = true
+            startTimer()
+            Toast.makeText(this, "Perekaman dimulai", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            e.printStackTrace()
+            Toast.makeText(this, "Gagal mulai rekam: ${e.message}", Toast.LENGTH_LONG).show()
+            stopCapture()
         }
+    }
 
-        virtualDisplay = mediaProjection?.createVirtualDisplay(
-            "FihaRecordDisplay",
-            metrics.widthPixels, metrics.heightPixels, metrics.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            mediaRecorder?.surface, null, null
-        )
+    private fun startTimer() {
+        recordingDurationSeconds = 0L
+        timerHandler = Handler(Looper.getMainLooper())
+        timerRunnable = object : Runnable {
+            override fun run() {
+                if (isRecording) {
+                    recordingDurationSeconds++
+                    timerHandler?.postDelayed(this, 1000)
+                }
+            }
+        }
+        timerHandler?.postDelayed(timerRunnable!!, 1000)
+    }
 
-        mediaRecorder?.start()
-        isRecording = true
+    private fun stopTimer() {
+        timerRunnable?.let { timerHandler?.removeCallbacks(it) }
+        timerHandler = null
+        timerRunnable = null
     }
 
     private fun stopCapture() {
         if (!isRecording) return
+        stopTimer()
         try {
             mediaRecorder?.stop()
             mediaRecorder?.reset()
@@ -239,6 +286,7 @@ class FloatingOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, S
         mediaProjection?.stop()
         mediaProjection = null
         isRecording = false
+        Toast.makeText(this, "Rekaman tersimpan di Galeri/Movies", Toast.LENGTH_SHORT).show()
     }
 
     private fun buildNotification(content: String): Notification {

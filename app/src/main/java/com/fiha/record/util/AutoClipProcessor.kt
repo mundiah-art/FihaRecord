@@ -556,7 +556,7 @@ class AutoClipProcessor(
         val prompt = if (isSingleSuperHook) {
             buildString {
                 append("Kamu adalah Editor Video TikTok Viral & Copywriter ahli retensi tinggi.\n")
-                append("Dari transkrip video berdurasi ~${videoDur.roundToInt()} detik di bawah ini, rancang HANYA 1 KLIP KOMPILASI SUPER HOOK TERBAIK. Semakin panjang durasi gabungannya semakin bagus (target 60 hingga 120 detik jika materi cukup).\n\n")
+                append("Dari transkrip video berdurasi ~${videoDur.roundToInt()} detik di bawah ini, rancang HANYA 1 KLIP KOMPILASI SUPER HOOK TERBAIK dengan total durasi gabungan 45 hingga MAKSIMAL 60 detik (TIDAK BOLEH lebih dari 60 detik).\n\n")
                 append(priceShieldRules)
                 append("ATURAN MODE TUNGGAL (PRIORITAS BERURUTAN):\n")
                 append("1. PRIORITAS #1 — HOOK PALING MELEDAK: Part pertama (index 0 di array `parts`) WAJIB berisi kalimat HOOK TERKUAT dari bagian mana pun di video agar penonton langsung berhenti scroll!\n")
@@ -821,20 +821,23 @@ class AutoClipProcessor(
         var totalDur = 0.0
         var firstSid = -1
         val minPartDurationSec = 7.0
-        val maxSingleClipDurationSec = 150.0
+        val maxSingleClipDurationSec = 58.0
 
         fun appendSafeRangeAllowRandomOrder(sId: Int, eId: Int, enforceMinDur: Boolean) {
+            if (totalDur >= maxSingleClipDurationSec) return
             var curSt: Double? = null
             var curEn: Double? = null
             var curStartSid = -1
             val curBatchSids = mutableListOf<Int>()
 
             fun flushCur() {
-                if (curSt != null && curEn != null) {
-                    val dur = curEn!! - curSt!!
+                if (curSt != null && curEn != null && totalDur < maxSingleClipDurationSec) {
+                    val remainingCap = maxSingleClipDurationSec - totalDur
+                    val cappedEn = min(curEn!!, curSt!! + remainingCap)
+                    val dur = cappedEn - curSt!!
                     val threshold = if (enforceMinDur) minPartDurationSec else 1.5
                     if (dur >= threshold) {
-                        ranges.add(TimeRange(curSt!!, curEn!!))
+                        ranges.add(TimeRange(curSt!!, cappedEn))
                         usedSids.addAll(curBatchSids)
                         totalDur += dur
                         if (firstSid < 0) firstSid = curStartSid

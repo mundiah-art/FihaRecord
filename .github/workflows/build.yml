@@ -37,11 +37,20 @@ jobs:
         name: FihaRecord-debug
         path: app/build/outputs/apk/debug/app-debug.apk
 
-    - name: Publish GitHub Release
-      if: github.ref == 'refs/heads/releases' || startsWith(github.ref, 'refs/tags/v')
+    - name: Publish GitHub Release (Branch)
+      if: github.ref == 'refs/heads/releases'
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('release-{0}', github.run_number) }}
-        name: ${{ startsWith(github.ref, 'refs/tags/') && format('FihaRecord {0}', github.ref_name) || format('FihaRecord Build #{0}', github.run_number) }}
+        tag_name: release-${{ github.run_number }}
+        name: FihaRecord Build #${{ github.run_number }}
+        files: app/build/outputs/apk/debug/app-debug.apk
+        generate_release_notes: true
+
+    - name: Publish GitHub Release (Tag)
+      if: startsWith(github.ref, 'refs/tags/v')
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: ${{ github.ref_name }}
+        name: FihaRecord ${{ github.ref_name }}
         files: app/build/outputs/apk/debug/app-debug.apk
         generate_release_notes: true

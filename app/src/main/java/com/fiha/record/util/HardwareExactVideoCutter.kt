@@ -130,7 +130,7 @@ object HardwareExactVideoCutter {
                         ) {
                             var safePts = encInfo.presentationTimeUs.coerceAtLeast(0L)
                             if (safePts <= lastWrittenVideoPtsUs) {
-                                safePts = lastWrittenVideoPtsUs + 1L
+                                safePts = lastWrittenVideoPtsUs + 1_000L
                             }
                             lastWrittenVideoPtsUs = safePts
                             encInfo.presentationTimeUs = safePts
@@ -221,7 +221,11 @@ object HardwareExactVideoCutter {
                 for (i in 0 until extractor.trackCount) extractor.unselectTrack(i)
                 extractor.selectTrack(audioTrack)
 
-                val audioBuf = ByteBuffer.allocate(256 * 1024)
+                var maxAudioBufSize = 256 * 1024
+                if (inAudioFormat != null && inAudioFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    maxAudioBufSize = maxOf(maxAudioBufSize, inAudioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+                }
+                val audioBuf = ByteBuffer.allocateDirect(maxAudioBufSize)
                 val audioInfo = MediaCodec.BufferInfo()
                 var audioTimelineOffsetUs = 0L
                 var lastWrittenAudioPtsUs = -1L
@@ -236,26 +240,40 @@ object HardwareExactVideoCutter {
                     while (true) {
                         val sampleTime = extractor.sampleTime
                         if (sampleTime < 0L || sampleTime > targetEndUs) break
+                        audioBuf.clear()
                         val size = extractor.readSampleData(audioBuf, 0)
                         if (size < 0) break
+                        if (size == 0) {
+                            extractor.advance()
+                            continue
+                        }
 
                         if (sampleTime >= targetStartUs) {
                             var outPts = audioTimelineOffsetUs + (sampleTime - targetStartUs).coerceAtLeast(0L)
-                            if (outPts <= lastWrittenAudioPtsUs) outPts = lastWrittenAudioPtsUs + 1L
+                            if (outPts <= lastWrittenAudioPtsUs) outPts = lastWrittenAudioPtsUs + 1_000L
                             lastWrittenAudioPtsUs = outPts
                             if (sampleTime > maxAudioPtsInRange) maxAudioPtsInRange = sampleTime
 
+                            audioBuf.position(0)
+                            audioBuf.limit(size)
                             audioInfo.offset = 0
                             audioInfo.size = size
                             audioInfo.presentationTimeUs = outPts
-                            audioInfo.flags = extractor.sampleFlags
+                            audioInfo.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                                MediaCodec.BUFFER_FLAG_KEY_FRAME
+                            } else {
+                                0
+                            }
                             muxer.writeSampleData(muxAudioTrack, audioBuf, audioInfo)
                         }
                         extractor.advance()
                     }
 
-                    val partDurUs = (targetEndUs - targetStartUs).coerceAtLeast(33_333L)
-                    audioTimelineOffsetUs += partDurUs
+                    val partDurUs = maxOf(targetEndUs - targetStartUs, maxAudioPtsInRange - targetStartUs).coerceAtLeast(33_333L)
+                    audioTimelineOffsetUs = maxOf(
+                        audioTimelineOffsetUs + partDurUs,
+                        if (lastWrittenAudioPtsUs >= 0L) lastWrittenAudioPtsUs + 23_220L else 0L
+                    )
                 }
             }
 

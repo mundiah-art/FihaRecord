@@ -350,20 +350,31 @@ class AutoClipProcessor(
             val dstTrack = muxer.addTrack(audioFormat)
             muxer.start()
 
-            val buf = ByteBuffer.allocate(256 * 1024)
+            var maxAudioInputSize = 256 * 1024
+            if (audioFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                maxAudioInputSize = maxOf(maxAudioInputSize, audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+            }
+            val buf = ByteBuffer.allocateDirect(maxAudioInputSize)
             val info = MediaCodec.BufferInfo()
             var lastPts = -1L
             while (true) {
+                buf.clear()
                 val sampleSize = extractor.readSampleData(buf, 0)
                 if (sampleSize < 0) break
+                if (sampleSize == 0) {
+                    extractor.advance()
+                    continue
+                }
                 var pts = extractor.sampleTime.coerceAtLeast(0L)
-                if (pts <= lastPts) pts = lastPts + 1L
+                if (pts <= lastPts) pts = lastPts + 1_000L
                 lastPts = pts
 
+                buf.position(0)
+                buf.limit(sampleSize)
                 info.offset = 0
                 info.size = sampleSize
                 info.presentationTimeUs = pts
-                info.flags = extractor.sampleFlags
+                info.flags = toMuxerFlags(extractor.sampleFlags)
                 muxer.writeSampleData(dstTrack, buf, info)
                 extractor.advance()
             }
@@ -1191,6 +1202,21 @@ class AutoClipProcessor(
         return validated
     }
 
+    /**
+     * Konversi MediaExtractor.SAMPLE_FLAG_* ke MediaCodec.BUFFER_FLAG_* yang valid untuk MediaMuxer.
+     * PENTING: MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME (4) bernilai sama dengan
+     * MediaCodec.BUFFER_FLAG_END_OF_STREAM (4) — jika diteruskan mentah ke MediaMuxer,
+     * track langsung ditutup (EOS) sehingga writeSampleData berikutnya melempar
+     * IllegalStateException: writeSampleData returned an error!
+     */
+    private fun toMuxerFlags(extractorFlags: Int): Int {
+        return if ((extractorFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+            MediaCodec.BUFFER_FLAG_KEY_FRAME
+        } else {
+            0
+        }
+    }
+
     private fun cutAndMergeClipNative(
         sourceVideo: File,
         ranges: List<TimeRange>,
@@ -1206,10 +1232,14 @@ class AutoClipProcessor(
             var audioTrack = -1
             var muxVideoTrack = -1
             var muxAudioTrack = -1
+            var maxBufferSize = 2 * 1024 * 1024
 
             for (i in 0 until extractor.trackCount) {
                 val fmt = extractor.getTrackFormat(i)
                 val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                if (fmt.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    maxBufferSize = maxOf(maxBufferSize, fmt.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+                }
                 if (mime.startsWith("video/") && videoTrack < 0) {
                     videoTrack = i
                     muxVideoTrack = muxer.addTrack(fmt)
@@ -1221,15 +1251,16 @@ class AutoClipProcessor(
             require(videoTrack >= 0) { "Track video tidak ditemukan saat memotong klip $clipIdx." }
 
             muxer.start()
-            val buf = ByteBuffer.allocate(1024 * 1024)
+            val buf = ByteBuffer.allocateDirect(maxBufferSize)
             val info = MediaCodec.BufferInfo()
 
             var timelineOffsetUs = 0L
             var lastWrittenVideoPts = -1L
             var lastWrittenAudioPts = -1L
+            var totalVideoSamples = 0
             val writtenIntervals = mutableListOf<LongRange>()
 
-            for (range in ranges) {
+            for ((partIdx, range) in ranges.withIndex()) {
                 val targetStartUs = (range.start * 1_000_000.0).toLong().coerceAtLeast(0L)
                 val targetEndUs = (range.end * 1_000_000.0).toLong().coerceAtLeast(targetStartUs + 500_000L)
 
@@ -1272,47 +1303,91 @@ class AutoClipProcessor(
                 extractor.seekTo(kfStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
                 var maxVideoPtsInPart = kfStartUs
+                var maxAnyPtsInPart = kfStartUs
+                var partVideoSamples = 0
                 while (true) {
                     val trackIdx = extractor.sampleTrackIndex
                     if (trackIdx < 0) break
                     val sampleTime = extractor.sampleTime
                     if (sampleTime < 0L || sampleTime > targetEndUs) break
 
+                    buf.clear()
                     val size = extractor.readSampleData(buf, 0)
                     if (size < 0) break
+                    if (size == 0) {
+                        extractor.advance()
+                        continue
+                    }
 
                     if (sampleTime >= kfStartUs) {
+                        val rawFlags = extractor.sampleFlags
+                        val muxFlags = toMuxerFlags(rawFlags)
                         if (trackIdx == videoTrack) {
                             var outPts = timelineOffsetUs + (sampleTime - kfStartUs).coerceAtLeast(0L)
-                            if (outPts <= lastWrittenVideoPts) outPts = lastWrittenVideoPts + 1L
+                            if (outPts <= lastWrittenVideoPts) outPts = lastWrittenVideoPts + 1_000L
+                            val prevPts = lastWrittenVideoPts
                             lastWrittenVideoPts = outPts
                             if (sampleTime > maxVideoPtsInPart) maxVideoPtsInPart = sampleTime
+                            if (sampleTime > maxAnyPtsInPart) maxAnyPtsInPart = sampleTime
+                            partVideoSamples++
+                            totalVideoSamples++
 
+                            buf.position(0)
+                            buf.limit(size)
                             info.offset = 0
                             info.size = size
                             info.presentationTimeUs = outPts
-                            info.flags = extractor.sampleFlags
-                            muxer.writeSampleData(muxVideoTrack, buf, info)
+                            info.flags = muxFlags
+                            try {
+                                muxer.writeSampleData(muxVideoTrack, buf, info)
+                            } catch (e: Exception) {
+                                throw IllegalStateException(
+                                    "writeSampleData video gagal (part=${partIdx + 1}, pts=$outPts, prev=$prevPts, size=$size, rawFlags=$rawFlags): ${e.message}",
+                                    e
+                                )
+                            }
                         } else if (trackIdx == audioTrack && muxAudioTrack >= 0) {
                             var outPts = timelineOffsetUs + (sampleTime - kfStartUs).coerceAtLeast(0L)
-                            if (outPts <= lastWrittenAudioPts) outPts = lastWrittenAudioPts + 1L
+                            if (outPts <= lastWrittenAudioPts) outPts = lastWrittenAudioPts + 1_000L
+                            val prevPts = lastWrittenAudioPts
                             lastWrittenAudioPts = outPts
+                            if (sampleTime > maxAnyPtsInPart) maxAnyPtsInPart = sampleTime
 
+                            buf.position(0)
+                            buf.limit(size)
                             info.offset = 0
                             info.size = size
                             info.presentationTimeUs = outPts
-                            info.flags = extractor.sampleFlags
-                            muxer.writeSampleData(muxAudioTrack, buf, info)
+                            info.flags = muxFlags
+                            try {
+                                muxer.writeSampleData(muxAudioTrack, buf, info)
+                            } catch (e: Exception) {
+                                throw IllegalStateException(
+                                    "writeSampleData audio gagal (part=${partIdx + 1}, pts=$outPts, prev=$prevPts, size=$size, rawFlags=$rawFlags): ${e.message}",
+                                    e
+                                )
+                            }
                         }
                     }
                     extractor.advance()
                 }
 
-                writtenIntervals.add(kfStartUs..maxVideoPtsInPart)
-                val partDurationUs = (maxVideoPtsInPart - kfStartUs).coerceAtLeast(33_333L)
-                timelineOffsetUs += partDurationUs + 33_333L
+                if (partVideoSamples > 0) {
+                    writtenIntervals.add(kfStartUs..maxVideoPtsInPart)
+                }
+                // Geser timelineOffsetUs melewati PTS terakhir VIDEO maupun AUDIO agar tidak terjadi
+                // desync atau penumpukan timestamp +1us pada part berikutnya (penting untuk video VFR screen recording!)
+                val partDurationUs = (maxAnyPtsInPart - kfStartUs).coerceAtLeast(33_333L)
+                timelineOffsetUs = maxOf(
+                    timelineOffsetUs + partDurationUs + 33_333L,
+                    if (lastWrittenVideoPts >= 0L) lastWrittenVideoPts + 33_333L else 0L,
+                    if (lastWrittenAudioPts >= 0L) lastWrittenAudioPts + 23_220L else 0L
+                )
             }
 
+            require(totalVideoSamples > 0) {
+                "Tidak ada frame video yang berhasil dipotong untuk klip $clipIdx."
+            }
             muxer.stop()
         } finally {
             try { extractor.release() } catch (_: Exception) {}

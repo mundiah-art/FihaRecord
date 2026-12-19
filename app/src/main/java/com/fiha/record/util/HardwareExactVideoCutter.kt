@@ -16,7 +16,6 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.os.Build
 import android.os.Handler
-import android.os.Build
 import android.os.HandlerThread
 import android.view.Surface
 import java.io.File

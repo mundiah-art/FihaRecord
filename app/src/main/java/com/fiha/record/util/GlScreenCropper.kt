@@ -23,6 +23,8 @@ class GlScreenCropper(
     cropY: Int,
     cropW: Int,
     cropH: Int,
+    private val outWidth: Int = cropW,
+    private val outHeight: Int = cropH,
     casPercent: Int = 0,
     unsharpPercent: Int = 0,
     vibrancePercent: Int = 0,
@@ -67,9 +69,6 @@ class GlScreenCropper(
     private val uRight = if (isMirrored) rawULeft else rawURight
     private val vTop = (1f - (cropY.toFloat() / fullHeight.toFloat())).coerceIn(0f, 1f)
     private val vBottom = (1f - ((cropY + cropH).toFloat() / fullHeight.toFloat())).coerceIn(0f, 1f)
-
-    private val outWidth = cropW
-    private val outHeight = cropH
 
     // Normalized filter strengths:
     // casStrength: 0.0 .. 1.0 (di mana 90% = cas=0.9 seperti di FFmpeg)

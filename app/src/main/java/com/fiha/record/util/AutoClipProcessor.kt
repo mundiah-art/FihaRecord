@@ -275,31 +275,34 @@ class AutoClipProcessor(
                     "Injeksi SLSR & simpan klip $clipNum/${cutFiles.size}..."
                 )
 
-                val finalBytes = if (useSlsr) {
+                val patchedMp4 = File(workDir, "slsr_clip_$clipNum.mp4")
+                val finalFile = if (useSlsr) {
                     try {
-                        val patched = SlsrMp4Patcher.patchBytesSlsr(cutMp4.readBytes())
-                        listener.onLog("[5/5] Injeksi SLSR    [████████░░] Klip $clipNum: Patch byte-level SLSR sukses!")
-                        patched
+                        SlsrMp4Patcher.patchFileSlsr(cutMp4, patchedMp4)
+                        listener.onLog("[5/5] Injeksi SLSR    [████████░░] Klip $clipNum: Patch streaming SLSR sukses!")
+                        patchedMp4
                     } catch (slsrErr: Throwable) {
+                        patchedMp4.delete()
                         listener.onLog("[WARN] Klip $clipNum SLSR fallback ke normal: ${slsrErr.message}")
-                        cutMp4.readBytes()
+                        cutMp4
                     }
                 } else {
-                    cutMp4.readBytes()
+                    cutMp4
                 }
 
                 val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
                 val slug = sanitizeHookSlug(clipMeta.title)
                 val outName = "VID_${stamp}_${slug}_$clipNum.mp4"
 
-                val savedUri = saveBytesToGallery(finalBytes, outName)
+                val savedUri = saveFileToGallery(finalFile, outName)
                 if (savedUri != null) {
                     savedUris.add(savedUri)
                     savedNames.add(outName)
-                    val mbSize = String.format(Locale.US, "%.2f", finalBytes.size / (1024.0 * 1024.0))
+                    val mbSize = String.format(Locale.US, "%.2f", finalFile.length() / (1024.0 * 1024.0))
                     listener.onLog("  [OK] Klip $clipNum: $outName ($mbSize MB)")
                     listener.onLog("       Caption: ${clipMeta.caption.replace("\n", " | ")}")
                 }
+                if (patchedMp4.exists()) patchedMp4.delete()
             }
 
             if (settingsRepo.isAutoClipCopyCaptionEnabled) {
@@ -1409,7 +1412,7 @@ class AutoClipProcessor(
         return if (slug.isNotEmpty()) slug.take(32) else "Clip"
     }
 
-    private fun saveBytesToGallery(bytes: ByteArray, fileName: String): Uri? {
+    private fun saveFileToGallery(sourceFile: File, fileName: String): Uri? {
         val relativeFolder = settingsRepo.storageSubfolder.ifBlank {
             Environment.DIRECTORY_DCIM + "/FihaRecord"
         }
@@ -1426,7 +1429,9 @@ class AutoClipProcessor(
         val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return null
         return try {
             resolver.openOutputStream(uri)?.use { out ->
-                out.write(bytes)
+                sourceFile.inputStream().use { input ->
+                    input.copyTo(out, bufferSize = 64 * 1024)
+                }
                 out.flush()
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

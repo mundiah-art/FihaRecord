@@ -1,6 +1,11 @@
 package com.fiha.record.util
 
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import kotlin.math.abs
@@ -348,11 +353,97 @@ object SlsrMp4Patcher {
 
     private data class TopBox(
         val name: String,
-        val at: Int,
-        val size: Int,
+        val at: Long,
+        val size: Long,
         val width: Int,
         val zero: Boolean
     )
+
+    private fun copyRange(raf: RandomAccessFile, out: OutputStream, offset: Long, length: Long, buf: ByteArray) {
+        raf.seek(offset)
+        var remaining = length
+        while (remaining > 0L) {
+            val toRead = minOf(buf.size.toLong(), remaining).toInt()
+            val n = raf.read(buf, 0, toRead)
+            require(n > 0) { "Unexpected EOF while streaming MP4 box" }
+            out.write(buf, 0, n)
+            remaining -= n.toLong()
+        }
+    }
+
+    /**
+     * Versi streaming rendah-RAM dari patchBytesSlsr:
+     * Hanya membaca box `moov` ke memori, sementara `mdat` dan box lain di-stream langsung
+     * dalam potongan 64 KB antar file untuk mencegah OutOfMemoryError pada video besar.
+     */
+    fun patchFileSlsr(inputFile: File, outputFile: File) {
+        val fileLength = inputFile.length()
+        require(fileLength >= 8L) { "Invalid MP4 file (<8 bytes)" }
+
+        RandomAccessFile(inputFile, "r").use { raf ->
+            val tops = mutableListOf<TopBox>()
+            val hdrBuf = ByteArray(16)
+            var pos = 0L
+            while (pos < fileLength) {
+                val available = fileLength - pos
+                require(available >= 8L) { "Invalid MP4 header (<8 bytes)" }
+                raf.seek(pos)
+                raf.readFully(hdrBuf, 0, 8)
+                val size32 = u32(hdrBuf, 0)
+                val headerSize = if (size32 == 1L) 16 else 8
+                require(available >= headerSize.toLong()) { "Invalid MP4 extended header" }
+                if (headerSize == 16) {
+                    raf.readFully(hdrBuf, 8, 8)
+                }
+                val totalLong = when {
+                    size32 == 1L -> u64(hdrBuf, 8)
+                    size32 == 0L -> available
+                    else -> size32
+                }
+                require(totalLong >= headerSize.toLong() && totalLong <= available) {
+                    "Invalid box size $totalLong (available $available)"
+                }
+                val name = fourccStr(hdrBuf, 4)
+                require(tops.size < 10000 && name !in setOf("moof", "sidx", "mfra", "ssix")) {
+                    "Unsupported fragmented MP4 box $name"
+                }
+                tops.add(TopBox(name, pos, totalLong, headerSize, size32 == 0L))
+                pos += totalLong
+            }
+
+            val moovs = tops.filter { it.name == "moov" }
+            val mdats = tops.filter { it.name == "mdat" }
+            require(moovs.size == 1 && mdats.isNotEmpty() && moovs[0].width == 8) {
+                "Invalid moov/mdat layout"
+            }
+            val moov = moovs[0]
+            require(moov.size <= Int.MAX_VALUE.toLong()) { "moov box too large" }
+            val moovBytes = ByteArray(moov.size.toInt())
+            raf.seek(moov.at)
+            raf.readFully(moovBytes)
+
+            val (silent, serializedRoot) = buildPatchedSlsrTail(moovBytes, fileLength)
+
+            val copyBuf = ByteArray(64 * 1024)
+            BufferedOutputStream(FileOutputStream(outputFile), 64 * 1024).use { out ->
+                for (item in tops) {
+                    if (item == moov) {
+                        out.write(p32(item.size))
+                        out.write(fourccBytes("free"))
+                        copyRange(raf, out, item.at + 8L, item.size - 8L, copyBuf)
+                    } else if (item.zero) {
+                        out.write(p32(item.size))
+                        copyRange(raf, out, item.at + 4L, item.size - 4L, copyBuf)
+                    } else {
+                        copyRange(raf, out, item.at, item.size, copyBuf)
+                    }
+                }
+                out.write(makeBox("mdat", silent))
+                out.write(serializedRoot)
+                out.flush()
+            }
+        }
+    }
 
     fun patchBytesSlsr(data: ByteArray): ByteArray {
         val tops = mutableListOf<TopBox>()
@@ -362,7 +453,7 @@ object SlsrMp4Patcher {
             require(tops.size < 10000 && h.name !in setOf("moof", "sidx", "mfra", "ssix")) {
                 "Unsupported fragmented MP4 box ${h.name}"
             }
-            tops.add(TopBox(h.name, pos, h.totalSize, h.headerSize, h.isZeroSize))
+            tops.add(TopBox(h.name, pos.toLong(), h.totalSize.toLong(), h.headerSize, h.isZeroSize))
             pos += h.totalSize
         }
 
@@ -372,7 +463,35 @@ object SlsrMp4Patcher {
             "Invalid moov/mdat layout"
         }
         val moov = moovs[0]
-        val root = parseBoxes(data.copyOfRange(moov.at, moov.at + moov.size))[0]
+        val moovAt = moov.at.toInt()
+        val moovSize = moov.size.toInt()
+        val (silent, serializedRoot) = buildPatchedSlsrTail(
+            data.copyOfRange(moovAt, moovAt + moovSize),
+            data.size.toLong()
+        )
+
+        val outBos = ByteArrayOutputStream(data.size + silent.size + serializedRoot.size + 16)
+        for (item in tops) {
+            val at = item.at.toInt()
+            val sz = item.size.toInt()
+            if (item == moov) {
+                outBos.write(p32(item.size))
+                outBos.write(fourccBytes("free"))
+                outBos.write(data, at + 8, sz - 8)
+            } else if (item.zero) {
+                outBos.write(p32(item.size))
+                outBos.write(data, at + 4, sz - 4)
+            } else {
+                outBos.write(data, at, sz)
+            }
+        }
+        outBos.write(makeBox("mdat", silent))
+        outBos.write(serializedRoot)
+        return outBos.toByteArray()
+    }
+
+    private fun buildPatchedSlsrTail(moovBytes: ByteArray, originalFileLength: Long): Pair<ByteArray, ByteArray> {
+        val root = parseBoxes(moovBytes)[0]
         val tracks = root.children!!.filter { it.name == "trak" }
         val audioTracks = tracks.filter { track ->
             val hdlr = child(child(track, "mdia"), "hdlr")
@@ -515,7 +634,7 @@ object SlsrMp4Patcher {
         setData(stsz, newStsz)
 
         val oldOffsetWidth = offsetWidth
-        val firstOffset = data.size.toLong() + 8L
+        val firstOffset = originalFileLength + 8L
         val secondOffset = firstOffset + tailExtra.toLong() * SILENT_FRAME.size.toLong()
         offsetWidth = if (oldOffsetWidth == 8 || secondOffset > 0xFFFFFFFFL) 8 else 4
         val newOffsets = ByteArray(8 + (chunks + 2) * offsetWidth)
@@ -577,21 +696,6 @@ object SlsrMp4Patcher {
             System.arraycopy(SILENT_FRAME, 0, silent, i * SILENT_FRAME.size, SILENT_FRAME.size)
         }
 
-        val outBos = ByteArrayOutputStream(data.size + silent.size + moov.size + 1024)
-        for (item in tops) {
-            if (item == moov) {
-                outBos.write(p32(item.size.toLong()))
-                outBos.write(fourccBytes("free"))
-                outBos.write(data, item.at + 8, item.size - 8)
-            } else if (item.zero) {
-                outBos.write(p32(item.size.toLong()))
-                outBos.write(data, item.at + 4, item.size - 4)
-            } else {
-                outBos.write(data, item.at, item.size)
-            }
-        }
-        outBos.write(makeBox("mdat", silent))
-        outBos.write(serializeBox(root))
-        return outBos.toByteArray()
+        return Pair(silent, serializeBox(root))
     }
 }

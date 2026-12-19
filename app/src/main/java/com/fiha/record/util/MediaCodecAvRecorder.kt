@@ -206,17 +206,17 @@ class MediaCodecAvRecorder(
         val bufferInfo = MediaCodec.BufferInfo()
 
         while (isRunning.get()) {
-            drainCodec(codec, bufferInfo, isVideo = true)
-            try {
-                Thread.sleep(4)
-            } catch (_: InterruptedException) {
-                break
-            }
+            drainCodec(codec, bufferInfo, isVideo = true, firstTimeoutUs = 10_000L)
         }
 
         try {
             codec.signalEndOfInputStream()
-            drainCodec(codec, bufferInfo, isVideo = true)
+            var eosAttempts = 0
+            while (eosAttempts < 50) {
+                val sawEos = drainCodec(codec, bufferInfo, isVideo = true, firstTimeoutUs = 10_000L)
+                if (sawEos) break
+                eosAttempts++
+            }
         } catch (_: Exception) {}
     }
 
@@ -227,6 +227,9 @@ class MediaCodecAvRecorder(
         val micBuffer = ByteArray(chunkBytes)
         val internalBuffer = ByteArray(chunkBytes)
         val mixedBuffer = ByteArray(chunkBytes)
+        val bb1 = ByteBuffer.wrap(micBuffer).order(ByteOrder.LITTLE_ENDIAN)
+        val bb2 = ByteBuffer.wrap(internalBuffer).order(ByteOrder.LITTLE_ENDIAN)
+        val bbOut = ByteBuffer.wrap(mixedBuffer).order(ByteOrder.LITTLE_ENDIAN)
 
         var anchorAudioStartUs = -1L
         var totalSamplesQueued = 0L
@@ -237,14 +240,17 @@ class MediaCodecAvRecorder(
             val internal = internalRecord
 
             if (mic != null && internal != null) {
+                // Pace loop with blocking mic read, and pull internal audio non-blocking
+                // so sequential blocking reads never double latency or cause buffer underruns.
                 val r1 = mic.read(micBuffer, 0, chunkBytes)
-                val r2 = internal.read(internalBuffer, 0, chunkBytes)
+                val r2 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    internal.read(internalBuffer, 0, chunkBytes, AudioRecord.READ_NON_BLOCKING)
+                } else {
+                    internal.read(internalBuffer, 0, chunkBytes)
+                }
                 readBytes = maxOf(r1.coerceAtLeast(0), r2.coerceAtLeast(0))
                 if (readBytes > 0) {
                     val samples = readBytes / 2
-                    val bb1 = ByteBuffer.wrap(micBuffer).order(ByteOrder.LITTLE_ENDIAN)
-                    val bb2 = ByteBuffer.wrap(internalBuffer).order(ByteOrder.LITTLE_ENDIAN)
-                    val bbOut = ByteBuffer.wrap(mixedBuffer).order(ByteOrder.LITTLE_ENDIAN)
                     for (i in 0 until samples) {
                         val s1 = if (i * 2 < r1) bb1.getShort(i * 2).toInt() else 0
                         val s2 = if (i * 2 < r2) bb2.getShort(i * 2).toInt() else 0
@@ -308,13 +314,21 @@ class MediaCodecAvRecorder(
         } catch (_: Exception) {}
     }
 
-    private fun drainCodec(codec: MediaCodec, bufferInfo: MediaCodec.BufferInfo, isVideo: Boolean) {
+    private fun drainCodec(
+        codec: MediaCodec,
+        bufferInfo: MediaCodec.BufferInfo,
+        isVideo: Boolean,
+        firstTimeoutUs: Long = 0L
+    ): Boolean {
+        var waitUs = firstTimeoutUs
+        var sawEos = false
         while (true) {
             val outIdx = try {
-                codec.dequeueOutputBuffer(bufferInfo, 0)
+                codec.dequeueOutputBuffer(bufferInfo, waitUs)
             } catch (_: Exception) {
                 break
             }
+            waitUs = 0L
 
             if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
                 break
@@ -372,12 +386,14 @@ class MediaCodecAvRecorder(
                 } catch (_: Exception) {}
 
                 if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                    sawEos = true
                     break
                 }
             } else {
                 break
             }
         }
+        return sawEos
     }
 
     private fun checkAndStartMuxerLocked() {

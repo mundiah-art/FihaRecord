@@ -84,10 +84,10 @@ class GlScreenCropper(
 
     private val repaintRunnable = object : Runnable {
         override fun run() {
-            // Hanya bantu repaint apabila layar sedang benar-benar diam lebih dari 80ms (~12 fps floor)
-            // Sehingga detik awal tidak pernah lag/beku, dan saat layar bergerak normal (30-60fps) sama sekali tidak menambah frame ekstra!
+            // Hanya bantu repaint apabila layar sedang benar-benar diam lebih dari 250ms (4 fps floor)
+            // Sehingga detik awal tidak pernah lag/beku, dan saat layar diam baterai/file tetap hemat!
             drawLastFrame()
-            glHandler?.postDelayed(this, 80L)
+            glHandler?.postDelayed(this, 250L)
         }
     }
     private var hasFirstTextureFrame = false
@@ -100,11 +100,21 @@ class GlScreenCropper(
         glHandler = handler
 
         val latch = java.util.concurrent.CountDownLatch(1)
+        var initError: Throwable? = null
         handler.post {
-            initGl()
-            latch.countDown()
+            try {
+                initGl()
+            } catch (t: Throwable) {
+                initError = t
+            } finally {
+                latch.countDown()
+            }
         }
         latch.await()
+        initError?.let {
+            release()
+            throw it
+        }
     }
 
     private fun initGl() {
@@ -284,6 +294,17 @@ class GlScreenCropper(
         GLES20.glAttachShader(programHandle, fShader)
         GLES20.glLinkProgram(programHandle)
 
+        val linkStatus = IntArray(1)
+        GLES20.glGetProgramiv(programHandle, GLES20.GL_LINK_STATUS, linkStatus, 0)
+        if (linkStatus[0] == 0) {
+            val log = GLES20.glGetProgramInfoLog(programHandle)
+            GLES20.glDeleteProgram(programHandle)
+            programHandle = 0
+            throw RuntimeException("GL program link gagal: $log")
+        }
+        GLES20.glDeleteShader(vShader)
+        GLES20.glDeleteShader(fShader)
+
         aPositionLoc = GLES20.glGetAttribLocation(programHandle, "aPosition")
         aTexCoordLoc = GLES20.glGetAttribLocation(programHandle, "aTexCoord")
         uSTMatrixLoc = GLES20.glGetUniformLocation(programHandle, "uSTMatrix")
@@ -293,6 +314,19 @@ class GlScreenCropper(
         uVibranceStrengthLoc = GLES20.glGetUniformLocation(programHandle, "uVibranceStrength")
         uContrastStrengthLoc = GLES20.glGetUniformLocation(programHandle, "uContrastStrength")
         uDenoiseStrengthLoc = GLES20.glGetUniformLocation(programHandle, "uDenoiseStrength")
+
+        // Upload uniform konstan sekali saja di initGl() agar tidak perlu diulang tiap frame
+        GLES20.glUseProgram(programHandle)
+        GLES20.glUniform2f(
+            uTexelSizeLoc,
+            1.0f / fullWidth.coerceAtLeast(1).toFloat(),
+            1.0f / fullHeight.coerceAtLeast(1).toFloat()
+        )
+        GLES20.glUniform1f(uCasStrengthLoc, casStrength)
+        GLES20.glUniform1f(uUnsharpAmountLoc, unsharpAmount)
+        GLES20.glUniform1f(uVibranceStrengthLoc, vibranceStrength)
+        GLES20.glUniform1f(uContrastStrengthLoc, contrastStrength)
+        GLES20.glUniform1f(uDenoiseStrengthLoc, denoiseStrength)
 
         val vertices = floatArrayOf(
             -1f, -1f,
@@ -345,7 +379,7 @@ class GlScreenCropper(
             renderQuadAndSwap(System.nanoTime())
 
             glHandler?.removeCallbacks(repaintRunnable)
-            glHandler?.postDelayed(repaintRunnable, 80L)
+            glHandler?.postDelayed(repaintRunnable, 250L)
         } catch (_: Exception) {}
     }
 
@@ -367,16 +401,6 @@ class GlScreenCropper(
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
 
         GLES20.glUniformMatrix4fv(uSTMatrixLoc, 1, false, stMatrix, 0)
-        GLES20.glUniform2f(
-            uTexelSizeLoc,
-            1.0f / fullWidth.coerceAtLeast(1).toFloat(),
-            1.0f / fullHeight.coerceAtLeast(1).toFloat()
-        )
-        GLES20.glUniform1f(uCasStrengthLoc, casStrength)
-        GLES20.glUniform1f(uUnsharpAmountLoc, unsharpAmount)
-        GLES20.glUniform1f(uVibranceStrengthLoc, vibranceStrength)
-        GLES20.glUniform1f(uContrastStrengthLoc, contrastStrength)
-        GLES20.glUniform1f(uDenoiseStrengthLoc, denoiseStrength)
 
         GLES20.glEnableVertexAttribArray(aPositionLoc)
         GLES20.glVertexAttribPointer(aPositionLoc, 2, GLES20.GL_FLOAT, false, 0, vertexBuffer)
@@ -397,6 +421,13 @@ class GlScreenCropper(
         val shader = GLES20.glCreateShader(type)
         GLES20.glShaderSource(shader, code)
         GLES20.glCompileShader(shader)
+        val compiled = IntArray(1)
+        GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, compiled, 0)
+        if (compiled[0] == 0) {
+            val log = GLES20.glGetShaderInfoLog(shader)
+            GLES20.glDeleteShader(shader)
+            throw RuntimeException("GL shader compile gagal: $log")
+        }
         return shader
     }
 

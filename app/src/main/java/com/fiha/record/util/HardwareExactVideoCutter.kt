@@ -14,7 +14,9 @@ import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
+import android.os.Build
 import android.os.Handler
+import android.os.Build
 import android.os.HandlerThread
 import android.view.Surface
 import java.io.File
@@ -78,15 +80,32 @@ object HardwareExactVideoCutter {
                 muxAudioTrack = muxer.addTrack(inAudioFormat)
             }
 
-            // 1. Setup Hardware H.264 Encoder
+            // 1. Setup Hardware H.264 Encoder (tanpa B-Frames agar PTS 100% monotonik & bebas stutter)
+            val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             val outVideoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+                setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel41)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                }
             }
-            val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            enc.configure(outVideoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            try {
+                enc.configure(outVideoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            } catch (_: Exception) {
+                enc.reset()
+                val fallbackFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                }
+                enc.configure(fallbackFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
             val encInputSurface = enc.createInputSurface()
             enc.start()
             encoder = enc
@@ -112,10 +131,13 @@ object HardwareExactVideoCutter {
                 if (endOfStream) {
                     enc.signalEndOfInputStream()
                 }
+                var eosRetries = 0
                 while (true) {
                     val outIdx = enc.dequeueOutputBuffer(encInfo, if (endOfStream) 10_000 else 0)
                     if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
                         if (!endOfStream) break
+                        eosRetries++
+                        if (eosRetries >= 200) break
                     } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         if (!muxerStarted) {
                             muxVideoTrack = muxer.addTrack(enc.outputFormat)
@@ -165,6 +187,7 @@ object HardwareExactVideoCutter {
                 var inputDone = false
                 var rangeOutputDone = false
                 var maxPtsInRangeUs = targetStartUs
+                var emptyOutputRetries = 0
 
                 while (!rangeOutputDone) {
                     if (!inputDone) {
@@ -190,6 +213,7 @@ object HardwareExactVideoCutter {
 
                     val outIdx = dec.dequeueOutputBuffer(decInfo, 5_000)
                     if (outIdx >= 0) {
+                        emptyOutputRetries = 0
                         val ptsUs = decInfo.presentationTimeUs
                         val isEos = (decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                         val shouldRender = decInfo.size > 0 && ptsUs in targetStartUs..targetEndUs
@@ -206,7 +230,10 @@ object HardwareExactVideoCutter {
                             rangeOutputDone = true
                         }
                     } else if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && inputDone) {
-                        rangeOutputDone = true
+                        emptyOutputRetries++
+                        if (emptyOutputRetries >= 40) {
+                            rangeOutputDone = true
+                        }
                     }
                 }
 
